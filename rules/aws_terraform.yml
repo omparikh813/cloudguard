@@ -1,0 +1,27 @@
+rules:
+  - id: TF-AWS-002
+    title: IAM Policy Grants Wildcard Action or Resource
+    description: IAM policy or assume-role trust policy grants wildcard Action "*" or Resource "*"
+    severity: CRITICAL
+    baseline: CIS AWS
+    provider: aws
+    target: iam_statements
+    resource_types:
+      - aws_iam_policy
+      - aws_iam_role
+      - aws_iam_role_policy
+      - aws_iam_user_policy
+      - aws_iam_group_policy
+      - data.aws_iam_policy_document
+    remediation: >-
+      Scope IAM policy statements to explicit least-privilege actions and
+      specific resource ARNs instead of using "*".
+    when:
+      all:
+        - path: Effect
+          equals: Allow
+        - any:
+            - path: Action
+              contains: "*"
+            - path: Resource
+              contains: "*"

@@ -1,0 +1,401 @@
+"""Cross-resource Python security checks for CloudGuard."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Callable
+
+from cloudguard.reporting import Finding
+
+if TYPE_CHECKING:
+    from cloudguard.scanner import ResourceRecord
+
+PUBLIC_S3_ACLS: frozenset[str] = frozenset(
+    {
+        "public-read",
+        "public-read-write",
+        "authenticated-read",
+        "website",
+    }
+)
+
+S3_PUBLIC_ACCESS_BLOCK_FLAGS: tuple[str, ...] = (
+    "block_public_acls",
+    "block_public_policy",
+    "ignore_public_acls",
+    "restrict_public_buckets",
+)
+
+SENSITIVE_PORTS: tuple[int, ...] = (22, 3389, 3306, 5432, 6379, 27017)
+PUBLIC_CIDRS: frozenset[str] = frozenset({"0.0.0.0/0", "::/0"})
+
+_TF_REF_RE = re.compile(
+    r"^(?:\$\{)?(?P<rtype>[a-zA-Z0-9_]+)\.(?P<rname>[a-zA-Z0-9_-]+)(?:\.[a-zA-Z0-9_]+)?\}?$"
+)
+
+
+@dataclass(frozen=True)
+class PythonRule:
+    """Metadata and callable for a Python-based cross-resource security rule."""
+
+    id: str
+    title: str
+    description: str
+    severity: str
+    baseline: str
+    provider: str
+    remediation: str
+    fn: Callable[[list[ResourceRecord]], list[Finding]]
+
+    def to_metadata(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "title": self.title,
+            "description": self.description,
+            "severity": self.severity,
+            "baseline": self.baseline,
+            "provider": self.provider,
+            "engine": "python",
+            "remediation": self.remediation,
+        }
+
+
+def _extract_s3_bucket_ref(raw_value: Any) -> tuple[str | None, str | None]:
+    """Return (terraform_resource_name, literal_bucket_name) from a bucket reference attribute."""
+    if not isinstance(raw_value, str):
+        return None, None
+    cleaned = raw_value.strip().strip('"').strip("'")
+    match = _TF_REF_RE.match(cleaned)
+    if match and match.group("rtype") == "aws_s3_bucket":
+        return match.group("rname"), None
+    return None, cleaned
+
+
+def _as_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return False
+
+
+def _as_list(value: Any) -> list[Any]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    return [value]
+
+
+def check_s3_public_access(records: list[ResourceRecord]) -> list[Finding]:
+    """TF-AWS-001: S3 bucket permits public ACLs or lacks a full aws_s3_bucket_public_access_block."""
+    rule = _RULE_MAP["TF-AWS-001"]
+    buckets = [r for r in records if r.resource_type == "aws_s3_bucket"]
+    acl_resources = [r for r in records if r.resource_type == "aws_s3_bucket_acl"]
+    pab_resources = [
+        r for r in records if r.resource_type == "aws_s3_bucket_public_access_block"
+    ]
+
+    # Map bucket name / literal bucket value to aws_s3_bucket records
+    bucket_by_name: dict[str, ResourceRecord] = {b.name: b for b in buckets}
+    bucket_by_literal: dict[str, ResourceRecord] = {}
+    for b in buckets:
+        literal = b.attributes.get("bucket")
+        if isinstance(literal, str) and literal:
+            bucket_by_literal[literal] = b
+
+    def _resolve_bucket(attr_value: Any) -> ResourceRecord | None:
+        ref_name, literal = _extract_s3_bucket_ref(attr_value)
+        if ref_name and ref_name in bucket_by_name:
+            return bucket_by_name[ref_name]
+        if literal and literal in bucket_by_literal:
+            return bucket_by_literal[literal]
+        return None
+
+    # Associate aws_s3_bucket_public_access_block and aws_s3_bucket_acl with buckets
+    pab_by_bucket_id: dict[str, list[ResourceRecord]] = {}
+    for pab in pab_resources:
+        target = _resolve_bucket(pab.attributes.get("bucket"))
+        if target is not None:
+            pab_by_bucket_id.setdefault(target.resource_id, []).append(pab)
+
+    acl_by_bucket_id: dict[str, list[ResourceRecord]] = {}
+    orphan_public_acls: list[ResourceRecord] = []
+    for acl_rec in acl_resources:
+        target = _resolve_bucket(acl_rec.attributes.get("bucket"))
+        if target is not None:
+            acl_by_bucket_id.setdefault(target.resource_id, []).append(acl_rec)
+        else:
+            acl_val = str(acl_rec.attributes.get("acl", "")).strip().lower()
+            if acl_val in PUBLIC_S3_ACLS:
+                orphan_public_acls.append(acl_rec)
+
+    findings: list[Finding] = []
+
+    for bucket in buckets:
+        reasons: list[str] = []
+
+        # 1. Check inline acl attribute on aws_s3_bucket
+        inline_acl = str(bucket.attributes.get("acl", "")).strip().lower()
+        if inline_acl in PUBLIC_S3_ACLS:
+            reasons.append(f"sets public inline acl='{inline_acl}'")
+
+        # 2. Check linked aws_s3_bucket_acl resources
+        for acl_rec in acl_by_bucket_id.get(bucket.resource_id, []):
+            ext_acl = str(acl_rec.attributes.get("acl", "")).strip().lower()
+            if ext_acl in PUBLIC_S3_ACLS:
+                reasons.append(
+                    f"linked {acl_rec.resource_id} sets public acl='{ext_acl}'"
+                )
+
+        # 3. Check linked aws_s3_bucket_public_access_block
+        linked_pabs = pab_by_bucket_id.get(bucket.resource_id, [])
+        if not linked_pabs:
+            reasons.append("lacks an associated aws_s3_bucket_public_access_block")
+        else:
+            has_full_block = False
+            missing_report: list[str] = []
+            for pab in linked_pabs:
+                missing = [
+                    flag
+                    for flag in S3_PUBLIC_ACCESS_BLOCK_FLAGS
+                    if not _as_bool(pab.attributes.get(flag))
+                ]
+                if not missing:
+                    has_full_block = True
+                    break
+                missing_report = missing
+            if not has_full_block:
+                reasons.append(
+                    "incomplete aws_s3_bucket_public_access_block "
+                    f"(not enabled: {', '.join(missing_report)})"
+                )
+
+        if reasons:
+            findings.append(
+                Finding(
+                    rule_id=rule.id,
+                    title=rule.title,
+                    description=rule.description,
+                    severity=rule.severity,
+                    baseline=rule.baseline,
+                    provider=rule.provider,
+                    resource_type=bucket.resource_type,
+                    resource_name=bucket.name,
+                    resource_id=bucket.resource_id,
+                    file_path=bucket.file_path,
+                    line=bucket.line,
+                    remediation=rule.remediation,
+                    details="; ".join(reasons),
+                )
+            )
+
+    for acl_rec in orphan_public_acls:
+        ext_acl = str(acl_rec.attributes.get("acl", "")).strip().lower()
+        findings.append(
+            Finding(
+                rule_id=rule.id,
+                title=rule.title,
+                description=rule.description,
+                severity=rule.severity,
+                baseline=rule.baseline,
+                provider=rule.provider,
+                resource_type=acl_rec.resource_type,
+                resource_name=acl_rec.name,
+                resource_id=acl_rec.resource_id,
+                file_path=acl_rec.file_path,
+                line=acl_rec.line,
+                remediation=rule.remediation,
+                details=f"sets public acl='{ext_acl}'",
+            )
+        )
+
+    return findings
+
+
+def _parse_port(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _exposed_sensitive_ports(
+    from_port: Any, to_port: Any, protocol: Any
+) -> list[int]:
+    proto = str(protocol).strip().lower() if protocol is not None else ""
+    if proto in {"-1", "all"}:
+        return list(SENSITIVE_PORTS)
+
+    start = _parse_port(from_port)
+    end = _parse_port(to_port)
+    if start is None or end is None:
+        return []
+    low, high = (start, end) if start <= end else (end, start)
+    return [port for port in SENSITIVE_PORTS if low <= port <= high]
+
+
+def _public_cidrs_in_rule(rule_block: dict[str, Any]) -> list[str]:
+    cidrs: list[str] = []
+    for key in ("cidr_blocks", "ipv6_cidr_blocks"):
+        for item in _as_list(rule_block.get(key)):
+            if isinstance(item, str) and item.strip() in PUBLIC_CIDRS:
+                cidrs.append(item.strip())
+    for key in ("cidr_ipv4", "cidr_ipv6"):
+        val = rule_block.get(key)
+        if isinstance(val, str) and val.strip() in PUBLIC_CIDRS:
+            cidrs.append(val.strip())
+    return sorted(set(cidrs))
+
+
+def check_security_group_open_ports(records: list[ResourceRecord]) -> list[Finding]:
+    """TF-AWS-003: Security group exposes 0.0.0.0/0 or ::/0 on sensitive ports."""
+    rule = _RULE_MAP["TF-AWS-003"]
+    findings: list[Finding] = []
+
+    for rec in records:
+        if rec.resource_type == "aws_security_group":
+            exposed_ports: set[int] = set()
+            exposed_cidrs: set[str] = set()
+            for block in _as_list(rec.attributes.get("ingress")):
+                if not isinstance(block, dict):
+                    continue
+                pub_cidrs = _public_cidrs_in_rule(block)
+                if not pub_cidrs:
+                    continue
+                ports = _exposed_sensitive_ports(
+                    block.get("from_port"),
+                    block.get("to_port"),
+                    block.get("protocol"),
+                )
+                if ports:
+                    exposed_ports.update(ports)
+                    exposed_cidrs.update(pub_cidrs)
+
+            if exposed_ports:
+                ports_str = ", ".join(str(p) for p in sorted(exposed_ports))
+                cidrs_str = ", ".join(sorted(exposed_cidrs))
+                findings.append(
+                    Finding(
+                        rule_id=rule.id,
+                        title=rule.title,
+                        description=rule.description,
+                        severity=rule.severity,
+                        baseline=rule.baseline,
+                        provider=rule.provider,
+                        resource_type=rec.resource_type,
+                        resource_name=rec.name,
+                        resource_id=rec.resource_id,
+                        file_path=rec.file_path,
+                        line=rec.line,
+                        remediation=rule.remediation,
+                        details=f"Ingress exposes sensitive port(s) [{ports_str}] to {cidrs_str}",
+                    )
+                )
+
+        elif rec.resource_type == "aws_security_group_rule":
+            rule_type = str(rec.attributes.get("type", "")).strip().lower()
+            if rule_type != "ingress":
+                continue
+            pub_cidrs = _public_cidrs_in_rule(rec.attributes)
+            if not pub_cidrs:
+                continue
+            ports = _exposed_sensitive_ports(
+                rec.attributes.get("from_port"),
+                rec.attributes.get("to_port"),
+                rec.attributes.get("protocol"),
+            )
+            if ports:
+                ports_str = ", ".join(str(p) for p in sorted(ports))
+                cidrs_str = ", ".join(pub_cidrs)
+                findings.append(
+                    Finding(
+                        rule_id=rule.id,
+                        title=rule.title,
+                        description=rule.description,
+                        severity=rule.severity,
+                        baseline=rule.baseline,
+                        provider=rule.provider,
+                        resource_type=rec.resource_type,
+                        resource_name=rec.name,
+                        resource_id=rec.resource_id,
+                        file_path=rec.file_path,
+                        line=rec.line,
+                        remediation=rule.remediation,
+                        details=f"Ingress rule exposes sensitive port(s) [{ports_str}] to {cidrs_str}",
+                    )
+                )
+
+        elif rec.resource_type == "aws_vpc_security_group_ingress_rule":
+            pub_cidrs = _public_cidrs_in_rule(rec.attributes)
+            if not pub_cidrs:
+                continue
+            ports = _exposed_sensitive_ports(
+                rec.attributes.get("from_port"),
+                rec.attributes.get("to_port"),
+                rec.attributes.get("ip_protocol"),
+            )
+            if ports:
+                ports_str = ", ".join(str(p) for p in sorted(ports))
+                cidrs_str = ", ".join(pub_cidrs)
+                findings.append(
+                    Finding(
+                        rule_id=rule.id,
+                        title=rule.title,
+                        description=rule.description,
+                        severity=rule.severity,
+                        baseline=rule.baseline,
+                        provider=rule.provider,
+                        resource_type=rec.resource_type,
+                        resource_name=rec.name,
+                        resource_id=rec.resource_id,
+                        file_path=rec.file_path,
+                        line=rec.line,
+                        remediation=rule.remediation,
+                        details=f"VPC ingress rule exposes sensitive port(s) [{ports_str}] to {cidrs_str}",
+                    )
+                )
+
+    return findings
+
+
+PYTHON_RULES: list[PythonRule] = [
+    PythonRule(
+        id="TF-AWS-001",
+        title="S3 Bucket Permits Public Access",
+        description=(
+            "S3 bucket permits public ACLs or lacks a full "
+            "aws_s3_bucket_public_access_block"
+        ),
+        severity="CRITICAL",
+        baseline="CIS AWS",
+        provider="aws",
+        remediation=(
+            "Remove public ACLs and attach an aws_s3_bucket_public_access_block "
+            "with block_public_acls, block_public_policy, ignore_public_acls, "
+            "and restrict_public_buckets all set to true."
+        ),
+        fn=check_s3_public_access,
+    ),
+    PythonRule(
+        id="TF-AWS-003",
+        title="Security Group Exposes Sensitive Ports to Public Internet",
+        description=(
+            "Security group exposes 0.0.0.0/0 or ::/0 on sensitive ports "
+            "(22, 3389, 3306, 5432, 6379, 27017)"
+        ),
+        severity="HIGH",
+        baseline="CIS AWS",
+        provider="aws",
+        remediation=(
+            "Restrict ingress CIDRs on administrative and database ports to "
+            "trusted internal IP ranges or security group references."
+        ),
+        fn=check_security_group_open_ports,
+    ),
+]
+
+_RULE_MAP: dict[str, PythonRule] = {r.id: r for r in PYTHON_RULES}

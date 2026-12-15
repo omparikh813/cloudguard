@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cloudguard"
+version = "1.0.0"
+description = "Local-first static IaC and Kubernetes security posture scanner with deterministic, verifiable metrics."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "python-hcl2>=4.3.0",
+    "PyYAML>=6.0",
+    "rich>=13.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+cloudguard = "cloudguard.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["cloudguard*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v"

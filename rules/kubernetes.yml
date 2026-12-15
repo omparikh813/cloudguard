@@ -1,0 +1,49 @@
+rules:
+  - id: K8S-001
+    title: Privileged Container Detected
+    description: Container runs with securityContext.privileged set to true
+    severity: CRITICAL
+    baseline: NSA/CISA
+    provider: kubernetes
+    target: containers
+    resource_types:
+      - Pod
+      - Deployment
+      - StatefulSet
+      - DaemonSet
+      - ReplicaSet
+      - ReplicationController
+      - Job
+      - CronJob
+    remediation: >-
+      Set securityContext.privileged to false (or omit it) so the container
+      does not execute with host-level root privileges.
+    when:
+      path: securityContext.privileged
+      is_true: true
+
+  - id: K8S-002
+    title: Container May Run as Root
+    description: Container omits runAsNonRoot true or explicitly sets runAsUser 0
+    severity: HIGH
+    baseline: NSA/CISA
+    provider: kubernetes
+    target: containers
+    resource_types:
+      - Pod
+      - Deployment
+      - StatefulSet
+      - DaemonSet
+      - ReplicaSet
+      - ReplicationController
+      - Job
+      - CronJob
+    remediation: >-
+      Explicitly set securityContext.runAsNonRoot to true and configure a
+      non-zero runAsUser UID at the pod or container level.
+    when:
+      any:
+        - path: effectiveSecurityContext.runAsNonRoot
+          is_true: false
+        - path: effectiveSecurityContext.runAsUser
+          equals: 0
