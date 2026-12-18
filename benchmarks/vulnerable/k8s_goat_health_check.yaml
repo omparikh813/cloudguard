@@ -1,0 +1,59 @@
+# Source: Kubernetes Goat (https://github.com/madhuakula/kubernetes-goat)
+# File: scenarios/health-check/deployment.yaml (excerpt; License: MIT)
+# Included as an attributed public benchmark sample for CloudGuard.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: health-check-deployment
+spec:
+  selector:
+    matchLabels:
+      app: health-check
+  template:
+    metadata:
+      labels:
+        app: health-check
+    spec:
+      initContainers:
+      - name: detect-runtime-socket
+        image: busybox:latest
+        command: ["sh", "-c", "echo detecting"]
+        volumeMounts:
+        - name: host-root
+          mountPath: /host-root
+          readOnly: true
+        securityContext:
+          privileged: true
+      containers:
+      - name: health-check
+        image: madhuakula/k8s-goat-health-check
+        resources:
+          limits:
+            memory: "100Mi"
+            cpu: "30m"
+        ports:
+        - containerPort: 80
+        securityContext:
+          privileged: true
+      volumes:
+        - name: host-root
+          hostPath:
+            path: /
+            type: Directory
+        - name: docker-sock-volume-fallback
+          hostPath:
+            path: /var/run/docker.sock
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: health-check-service
+spec:
+  ports:
+  - protocol: TCP
+    port: 80
+    targetPort: 80
+  selector:
+    app: health-check

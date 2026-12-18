@@ -1,0 +1,72 @@
+# Source: Kubernetes Goat (https://github.com/madhuakula/kubernetes-goat)
+# File: scenarios/docker-bench-security/deployment.yaml (License: MIT)
+# Included verbatim as an attributed public benchmark sample for CloudGuard.
+
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: docker-bench-security
+  labels:
+    name: docker-bench
+spec:
+  selector:
+    matchLabels:
+      name: docker-bench
+  template:
+    metadata:
+      labels:
+        name: docker-bench
+    spec:
+      hostPID: true
+      hostIPC: true
+      hostNetwork: true
+      securityContext:
+        runAsUser: 0
+      initContainers:
+      - name: verify-runtime-socket
+        image: busybox:latest
+        command:
+        - sh
+        - -c
+        - echo "Checking for container runtime socket..."
+        volumeMounts:
+        - name: host-root
+          mountPath: /host-root
+          readOnly: true
+        securityContext:
+          privileged: true
+      containers:
+        - name: docker-bench
+          image: madhuakula/hacker-container
+          imagePullPolicy: Always
+          command: ["/bin/sh", "-c", "sleep infinity"]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 50Mi
+            limits:
+              cpu: 50m
+              memory: 80Mi
+          securityContext:
+            privileged: true
+            capabilities:
+              add: ["AUDIT_CONTROL"]
+          volumeMounts:
+            - name: etc-vol
+              mountPath: /etc
+              readOnly: true
+            - name: docker-sock-volume
+              mountPath: /var/run/docker.sock
+              readOnly: true
+      volumes:
+        - name: host-root
+          hostPath:
+            path: /
+            type: Directory
+        - name: etc-vol
+          hostPath:
+            path: /etc
+        - name: docker-sock-volume
+          hostPath:
+            path: /var/run/docker.sock
+            type: DirectoryOrCreate

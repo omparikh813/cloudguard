@@ -849,3 +849,41 @@ resource "aws_security_group" "sg1" {
 
     assert cli_main(["scan", str(target), "--format", "sarif"]) == 0
     assert json.loads(capsys.readouterr().out)["version"] == "2.1.0"
+
+    # End-to-end CLI --diff-from check
+    baseline_file = tmp_path / "baseline.json"
+    baseline_file.write_text(json.dumps(baseline_json), encoding="utf-8")
+    assert (
+        cli_main(
+            [
+                "scan",
+                str(tmp_path),
+                "--diff-from",
+                str(baseline_file),
+                "--format",
+                "json",
+            ]
+        )
+        == 0
+    )
+    diff_out = json.loads(capsys.readouterr().out)
+    assert diff_out["diff"]["resolved_count"] == 1
+    assert diff_out["diff"]["remaining_count"] == 1
+    assert diff_out["diff"]["new_count"] == 0
+
+
+def test_ground_truth_benchmark_suite_passes(capsys) -> None:
+    assert cli_main(["benchmark", "--format", "json"]) == 0
+    bench = json.loads(capsys.readouterr().out)
+    assert bench["files_scanned"] == 11
+    assert bench["resources_evaluated"] == 39
+    assert bench["rules_executed"] == 20
+    assert bench["rules_covered"] == 20
+    assert bench["parse_errors"] == 0
+    assert bench["tp"] == 56
+    assert bench["fp"] == 0
+    assert bench["fn"] == 0
+    assert bench["precision"] == 1.0
+    assert bench["recall"] == 1.0
+    assert bench["f1"] == 1.0
+

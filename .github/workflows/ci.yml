@@ -1,0 +1,47 @@
+name: CloudGuard CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-benchmark:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install CloudGuard and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run unit tests
+        run: pytest
+
+      - name: Run ground-truth benchmark verification
+        run: cloudguard benchmark
+
+      - name: Verify zero findings on hardened reference fixtures
+        run: cloudguard scan benchmarks/secure --fail-on LOW
+
+      - name: Verify JSON, Markdown, SARIF, and baseline diff CLI outputs
+        run: |
+          cloudguard scan benchmarks/vulnerable --format json -o baseline.json
+          cloudguard scan benchmarks/vulnerable --format markdown -o report.md
+          cloudguard scan benchmarks/vulnerable --format sarif -o results.sarif
+          cloudguard scan benchmarks/secure --diff-from baseline.json --format json > diff.json
+          test -s report.md
+          test -s results.sarif
+          test -s diff.json

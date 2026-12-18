@@ -123,3 +123,28 @@ cloudguard benchmark --format json
 
 - **AWS Terraform (`TF-AWS-001` – `TF-AWS-009`):** Public S3 ACLs & public access blocks, wildcard IAM/trust policies, open sensitive Security Group ports (`22, 3389, 3306, 5432, 6379, 27017`), EBS/RDS encryption at rest, S3 server-side encryption & KMS key rotation, CloudTrail multi-region & log file validation, publicly accessible RDS/Redshift, EC2 IMDSv2 enforcement, and hardcoded secrets/credentials.
 - **Kubernetes (`K8S-001` – `K8S-011`):** Privileged containers, `runAsNonRoot` / UID `0`, `allowPrivilegeEscalation: false`, host namespace sharing (`hostNetwork`/`hostPID`/`hostIPC`), sensitive `hostPath` mounts (`/`, `/etc`, `docker.sock`, `/proc`), dropping `ALL` Linux capabilities, `readOnlyRootFilesystem: true`, CPU/memory `requests` & `limits`, wildcard/secrets RBAC `Role`/`ClusterRole`, namespace `NetworkPolicy` isolation, and mutable `:latest`/untagged container images.
+
+---
+
+## Verified Benchmark Results
+
+CloudGuard verifies every commit against labeled fixtures in `benchmarks/vulnerable/` and `benchmarks/secure/` mapped in `benchmarks/expected_findings.json`. Run `cloudguard benchmark` to reproduce and stamp results with the current Git commit SHA:
+
+| Metric | Verified Result |
+| :--- | ---: |
+| Files scanned (`vulnerable/` + `secure/`) | 11 |
+| Resources evaluated | 39 |
+| Rules covered | 20 / 20 |
+| Parse errors | 0 |
+| True Positives (TP) | 56 |
+| False Positives (FP) | 0 |
+| False Negatives (FN) | 0 |
+| **Precision** | **1.0000** |
+| **Recall** | **1.0000** |
+| **F1 Score** | **1.0000** |
+
+### Benchmark Fixture Attributions
+- **Bridgecrew TerraGoat** (Apache-2.0, https://github.com/bridgecrewio/terragoat): `benchmarks/vulnerable/terragoat_s3.tf`, `benchmarks/vulnerable/terragoat_ec2.tf`
+- **Kubernetes Goat** (MIT, https://github.com/madhuakula/kubernetes-goat): `benchmarks/vulnerable/k8s_goat_docker_bench.yaml`, `benchmarks/vulnerable/k8s_goat_health_check.yaml`
+- **CloudGuard Curated Fixtures:** Custom vulnerable AWS/K8s scenarios and CIS/NSA-hardened reference fixtures under `benchmarks/vulnerable/` and `benchmarks/secure/`
+

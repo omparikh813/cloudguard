@@ -43,25 +43,36 @@ def run_benchmark(benchmarks_dir: Path | None = None) -> dict[str, Any]:
     scan_targets = [
         d for d in (bdir / "vulnerable", bdir / "secure") if d.exists()
     ]
-    report = scan_paths([bdir]) if not scan_targets else scan_paths(scan_targets)
 
-    # Normalize observed file_paths relative to benchmarks_dir
     observed_keys: set[tuple[str, str, str]] = set()
-    for finding in report.findings:
-        # When scanning bdir/vulnerable and bdir/secure, findings carry path relative to each subdir
-        # Re-scan relative to bdir directly when both exist for unified paths
-        observed_keys.add((finding.rule_id, finding.file_path, finding.resource_id))
+    files_scanned = 0
+    resources_evaluated = 0
+    rules_executed = 0
+    elapsed_ms = 0.0
+    parse_error_count = 0
 
     if scan_targets:
-        # Run a single scan over bdir subdirs preserving subdir prefix
-        observed_keys = set()
         for subdir in scan_targets:
             sub_report = scan_paths([subdir])
+            files_scanned += sub_report.telemetry.files_scanned
+            resources_evaluated += sub_report.telemetry.resources_evaluated
+            rules_executed = max(rules_executed, sub_report.telemetry.rules_executed)
+            elapsed_ms += sub_report.telemetry.elapsed_ms
+            parse_error_count += len(sub_report.parse_errors)
             prefix = subdir.name
             for finding in sub_report.findings:
                 observed_keys.add(
                     (finding.rule_id, f"{prefix}/{finding.file_path}", finding.resource_id)
                 )
+    else:
+        report = scan_paths([bdir])
+        files_scanned = report.telemetry.files_scanned
+        resources_evaluated = report.telemetry.resources_evaluated
+        rules_executed = report.telemetry.rules_executed
+        elapsed_ms = report.telemetry.elapsed_ms
+        parse_error_count = len(report.parse_errors)
+        for finding in report.findings:
+            observed_keys.add((finding.rule_id, finding.file_path, finding.resource_id))
 
     tp_set = expected_keys & observed_keys
     fp_set = observed_keys - expected_keys
@@ -79,8 +90,16 @@ def run_benchmark(benchmarks_dir: Path | None = None) -> dict[str, Any]:
         else 0.0
     )
 
+    rules_covered = sorted({rule_id for rule_id, _, _ in tp_set})
+
     return {
         "commit": _git_commit_sha(bdir.parent),
+        "files_scanned": files_scanned,
+        "resources_evaluated": resources_evaluated,
+        "rules_executed": rules_executed,
+        "rules_covered": len(rules_covered),
+        "parse_errors": parse_error_count,
+        "elapsed_ms": round(elapsed_ms, 3),
         "expected_count": len(expected_keys),
         "observed_count": len(observed_keys),
         "tp": tp,
@@ -110,8 +129,13 @@ def run_cli(
         console = Console()
         console.print(
             Panel(
-                f"Commit: [bold]{result['commit']}[/bold]\n"
-                f"Expected: {result['expected_count']}  |  Observed: {result['observed_count']}\n"
+                f"Commit: [bold]{result['commit']}[/bold]  |  "
+                f"Files: [bold]{result['files_scanned']}[/bold]  |  "
+                f"Resources: [bold]{result['resources_evaluated']}[/bold]  |  "
+                f"Rules covered: [bold]{result['rules_covered']}/{result['rules_executed']}[/bold]  |  "
+                f"Elapsed: [bold]{result['elapsed_ms']:.2f} ms[/bold]\n"
+                f"Expected: {result['expected_count']}  |  Observed: {result['observed_count']}  |  "
+                f"Parse errors: {result['parse_errors']}\n"
                 f"TP: [green]{result['tp']}[/green]  |  "
                 f"FP: [red]{result['fp']}[/red]  |  "
                 f"FN: [yellow]{result['fn']}[/yellow]\n"
@@ -122,7 +146,7 @@ def run_cli(
                 expand=False,
             )
         )
-    return 0
+    return 0 if (result["fp"] == 0 and result["fn"] == 0 and result["parse_errors"] == 0) else 1
 
 
 def main() -> int:
