@@ -15,7 +15,9 @@ from cloudguard.reporting import (
     print_rules_table,
     print_table,
     render_json,
+    render_markdown,
     render_rules_json,
+    render_sarif,
     render_table,
 )
 from cloudguard.scanner import list_all_rules, scan_paths
@@ -40,16 +42,19 @@ def _build_parser() -> argparse.ArgumentParser:
     # `cloudguard scan`
     scan_parser = subparsers.add_parser(
         "scan",
-        help="Scan Terraform (.tf, .tf.json, plan JSON) and Kubernetes (.yaml/.yml) paths.",
+        help=(
+            "Scan Terraform (.tf, .tf.json, .tfvars, plan JSON), Kubernetes "
+            "(.yaml/.yml), or piped stdin ('-')."
+        ),
     )
     scan_parser.add_argument(
         "paths",
         nargs="+",
-        help="One or more files or directories to scan.",
+        help="One or more files, directories, or '-' to read rendered manifests from stdin.",
     )
     scan_parser.add_argument(
         "--format",
-        choices=("table", "json"),
+        choices=("table", "json", "markdown", "sarif"),
         default="table",
         help="Report output format (default: table).",
     )
@@ -64,7 +69,14 @@ def _build_parser() -> argparse.ArgumentParser:
         "--rules-dir",
         type=Path,
         default=None,
-        help="Optional custom directory containing YAML rule files.",
+        help="Replace the built-in YAML rules directory with a custom directory.",
+    )
+    scan_parser.add_argument(
+        "--extra-rules-dir",
+        type=Path,
+        action="append",
+        default=None,
+        help="Additional directory of custom YAML rules to layer on top of built-in rules.",
     )
     scan_parser.add_argument(
         "--severity",
@@ -108,7 +120,14 @@ def _build_parser() -> argparse.ArgumentParser:
         "--rules-dir",
         type=Path,
         default=None,
-        help="Optional custom directory containing YAML rule files.",
+        help="Optional custom directory replacing built-in YAML rule files.",
+    )
+    rules_parser.add_argument(
+        "--extra-rules-dir",
+        type=Path,
+        action="append",
+        default=None,
+        help="Additional custom YAML rules directory to include.",
     )
 
     # `cloudguard benchmark`
@@ -133,7 +152,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
-    missing = [p for p in args.paths if not Path(p).exists()]
+    missing = [p for p in args.paths if p != "-" and not Path(p).exists()]
     if missing:
         print(
             f"cloudguard: target path(s) not found: {', '.join(missing)}",
@@ -141,10 +160,16 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         )
         return 2
 
+    stdin_text: str | None = None
+    if "-" in args.paths:
+        stdin_text = sys.stdin.read()
+
     report = scan_paths(
         args.paths,
         rules_dir=args.rules_dir,
+        extra_rules_dirs=args.extra_rules_dir,
         min_severity=args.severity,
+        stdin_content=stdin_text,
     )
 
     if args.diff_from is not None:
@@ -162,6 +187,18 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
     if args.format == "json":
         rendered = render_json(report)
+        if args.output:
+            args.output.write_text(rendered + "\n", encoding="utf-8")
+        else:
+            print(rendered)
+    elif args.format == "markdown":
+        rendered = render_markdown(report)
+        if args.output:
+            args.output.write_text(rendered, encoding="utf-8")
+        else:
+            print(rendered, end="")
+    elif args.format == "sarif":
+        rendered = render_sarif(report)
         if args.output:
             args.output.write_text(rendered + "\n", encoding="utf-8")
         else:
@@ -184,7 +221,11 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
 
 def _cmd_rules(args: argparse.Namespace) -> int:
-    rules = list_all_rules(rules_dir=args.rules_dir, provider=args.provider)
+    rules = list_all_rules(
+        rules_dir=args.rules_dir,
+        extra_rules_dirs=args.extra_rules_dir,
+        provider=args.provider,
+    )
     if args.format == "json":
         print(render_rules_json(rules))
     else:

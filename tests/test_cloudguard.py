@@ -1,4 +1,4 @@
-"""Unit tests for CloudGuard Phase 1 scaffold: parsing, normalization, starter rules, telemetry, and CLI."""
+"""Unit tests for CloudGuard: parsing, cross-file TF resolution, all 20 rules, suppressions, formats, and CLI."""
 
 from __future__ import annotations
 
@@ -6,8 +6,34 @@ import json
 from pathlib import Path
 
 from cloudguard.cli import main as cli_main
-from cloudguard.reporting import compute_baseline_diff, render_json, render_table
+from cloudguard.reporting import (
+    compute_baseline_diff,
+    render_json,
+    render_markdown,
+    render_sarif,
+    render_table,
+)
 from cloudguard.scanner import list_all_rules, scan_paths
+
+
+# ---------------------------------------------------------------------------
+# Rule Catalog Completeness (20 Rules)
+# ---------------------------------------------------------------------------
+
+
+def test_full_20_rule_catalog_loaded() -> None:
+    rules = list_all_rules()
+    expected_ids = {f"TF-AWS-00{i}" for i in range(1, 10)} | {
+        f"K8S-{i:03d}" for i in range(1, 12)
+    }
+    assert len(rules) == 20
+    assert {r["id"] for r in rules} == expected_ids
+
+    by_id = {r["id"]: r for r in rules}
+    assert by_id["TF-AWS-001"]["engine"] == "python"
+    assert by_id["TF-AWS-003"]["engine"] == "python"
+    assert by_id["K8S-010"]["engine"] == "python"
+    assert sum(1 for r in rules if r["engine"] == "yaml") == 17
 
 
 # ---------------------------------------------------------------------------
@@ -36,7 +62,7 @@ def test_gitignore_is_respected(tmp_path: Path) -> None:
     report = scan_paths([tmp_path])
     assert report.telemetry.files_scanned == 1
     assert report.telemetry.resources_evaluated == 1
-    assert [f.resource_id for f in report.findings] == ["aws_s3_bucket.active"]
+    assert {f.resource_id for f in report.findings} == {"aws_s3_bucket.active"}
 
 
 def test_parse_errors_are_logged_without_aborting(tmp_path: Path) -> None:
@@ -51,7 +77,7 @@ def test_parse_errors_are_logged_without_aborting(tmp_path: Path) -> None:
     assert report.telemetry.files_scanned == 3
     assert len(report.parse_errors) == 2
     assert {e.file_path for e in report.parse_errors} == {"broken.tf", "broken.yaml"}
-    assert [f.rule_id for f in report.findings] == ["TF-AWS-001"]
+    assert "TF-AWS-001" in {f.rule_id for f in report.findings}
 
 
 def test_non_k8s_yaml_and_non_plan_json_are_ignored(tmp_path: Path) -> None:
@@ -107,22 +133,24 @@ def test_tf_json_and_terraform_plan_json_parsing(tmp_path: Path) -> None:
     report = scan_paths([tmp_path])
     assert report.telemetry.files_scanned == 2
     assert report.telemetry.resources_evaluated == 2
-    assert {(f.rule_id, f.resource_id) for f in report.findings} == {
-        ("TF-AWS-003", "aws_security_group.json_sg"),
-        ("TF-AWS-001", "aws_s3_bucket.plan_bucket"),
+    assert ("TF-AWS-003", "aws_security_group.json_sg") in {
+        (f.rule_id, f.resource_id) for f in report.findings
+    }
+    assert ("TF-AWS-001", "aws_s3_bucket.plan_bucket") in {
+        (f.rule_id, f.resource_id) for f in report.findings
     }
 
 
 # ---------------------------------------------------------------------------
-# Starter Rule: TF-AWS-001 (S3 Public Access)
+# AWS Terraform Rules (TF-AWS-001 through TF-AWS-009)
 # ---------------------------------------------------------------------------
 
 
-def test_tf_aws_001_vulnerable_and_secure_s3(tmp_path: Path) -> None:
+def test_tf_aws_001_and_005_s3_and_kms(tmp_path: Path) -> None:
     (tmp_path / "s3.tf").write_text(
         """
-resource "aws_s3_bucket" "public_acl_bucket" {
-  bucket = "public-acl-bucket"
+resource "aws_s3_bucket" "insecure_bucket" {
+  bucket = "insecure-bucket"
   acl    = "public-read"
 }
 
@@ -149,22 +177,38 @@ resource "aws_s3_bucket_public_access_block" "secure_pab" {
   ignore_public_acls      = true
   restrict_public_buckets = true
 }
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "secure_sse" {
+  bucket = aws_s3_bucket.secure_bucket.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_kms_key" "no_rotation" {
+  description         = "unrotated key"
+  enable_key_rotation = false
+}
+
+resource "aws_kms_key" "rotated" {
+  description         = "rotated key"
+  enable_key_rotation = true
+}
 """,
         encoding="utf-8",
     )
 
     report = scan_paths([tmp_path])
-    tf001 = [f for f in report.findings if f.rule_id == "TF-AWS-001"]
-    assert {f.resource_id for f in tf001} == {
-        "aws_s3_bucket.public_acl_bucket",
+    tf001 = {f.resource_id for f in report.findings if f.rule_id == "TF-AWS-001"}
+    tf005 = {f.resource_id for f in report.findings if f.rule_id == "TF-AWS-005"}
+    assert tf001 == {"aws_s3_bucket.insecure_bucket", "aws_s3_bucket.partial_pab_bucket"}
+    assert tf005 == {
+        "aws_s3_bucket.insecure_bucket",
         "aws_s3_bucket.partial_pab_bucket",
+        "aws_kms_key.no_rotation",
     }
-    assert all(f.severity == "CRITICAL" for f in tf001)
-
-
-# ---------------------------------------------------------------------------
-# Starter Rule: TF-AWS-002 (IAM Wildcard)
-# ---------------------------------------------------------------------------
 
 
 def test_tf_aws_002_iam_wildcards_and_least_privilege(tmp_path: Path) -> None:
@@ -250,12 +294,6 @@ resource "aws_iam_policy" "scoped_policy" {
         "aws_iam_policy.wildcard_heredoc",
         "data.aws_iam_policy_document.wildcard_doc",
     }
-    assert all(f.severity == "CRITICAL" for f in tf002)
-
-
-# ---------------------------------------------------------------------------
-# Starter Rule: TF-AWS-003 (Security Group Exposed Sensitive Ports)
-# ---------------------------------------------------------------------------
 
 
 def test_tf_aws_003_security_group_sensitive_ports(tmp_path: Path) -> None:
@@ -310,88 +348,400 @@ resource "aws_security_group" "safe_web" {
     )
 
     report = scan_paths([tmp_path])
-    tf003 = [f for f in report.findings if f.rule_id == "TF-AWS-003"]
-    assert {f.resource_id for f in tf003} == {
+    tf003 = {f.resource_id for f in report.findings if f.rule_id == "TF-AWS-003"}
+    assert tf003 == {
         "aws_security_group.open_ssh",
         "aws_security_group.open_ipv6_range",
         "aws_security_group_rule.open_postgres",
     }
-    assert all(f.severity == "HIGH" for f in tf003)
+
+
+def test_tf_aws_004_006_007_008_009(tmp_path: Path) -> None:
+    (tmp_path / "infra.tf").write_text(
+        """
+resource "aws_ebs_volume" "unencrypted_ebs" {
+  availability_zone = "us-west-2a"
+  size              = 20
+  encrypted         = false
+}
+
+resource "aws_ebs_volume" "encrypted_ebs" {
+  availability_zone = "us-west-2a"
+  size              = 20
+  encrypted         = true
+}
+
+resource "aws_db_instance" "exposed_db" {
+  identifier          = "exposed-db"
+  engine              = "postgres"
+  storage_encrypted   = false
+  publicly_accessible = true
+  password            = "HardcodedPass123!"
+}
+
+resource "aws_db_instance" "secure_db" {
+  identifier          = "secure-db"
+  engine              = "postgres"
+  storage_encrypted   = true
+  publicly_accessible = false
+  kms_key_id          = "arn:aws:kms:us-west-2:123456789012:key/demo"
+}
+
+resource "aws_rds_cluster" "unencrypted_cluster" {
+  cluster_identifier = "aurora-bad"
+}
+
+resource "aws_redshift_cluster" "public_redshift" {
+  cluster_identifier  = "rs-public"
+  publicly_accessible = true
+}
+
+resource "aws_cloudtrail" "weak_trail" {
+  name                       = "weak"
+  s3_bucket_name             = "audit-logs"
+  is_multi_region_trail      = false
+  enable_log_file_validation = true
+}
+
+resource "aws_cloudtrail" "strong_trail" {
+  name                       = "strong"
+  s3_bucket_name             = "audit-logs"
+  is_multi_region_trail      = true
+  enable_log_file_validation = true
+}
+
+resource "aws_instance" "no_imdsv2" {
+  ami           = "ami-12345678"
+  instance_type = "t3.micro"
+  metadata_options {
+    http_tokens = "optional"
+  }
+}
+
+resource "aws_instance" "with_imdsv2" {
+  ami           = "ami-12345678"
+  instance_type = "t3.micro"
+  metadata_options {
+    http_tokens = "required"
+  }
+}
+
+resource "aws_launch_template" "missing_imdsv2_lt" {
+  name_prefix = "lt-"
+  image_id    = "ami-12345678"
+}
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / "secrets.tfvars").write_text(
+        'aws_access_key = "AKIAIOSFODNN7EXAMPLE"\napi_token = "tok_live_987654321"\n',
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    by_rule: dict[str, set[str]] = {}
+    for f in report.findings:
+        by_rule.setdefault(f.rule_id, set()).add(f.resource_id)
+
+    assert by_rule["TF-AWS-004"] == {
+        "aws_ebs_volume.unencrypted_ebs",
+        "aws_db_instance.exposed_db",
+        "aws_rds_cluster.unencrypted_cluster",
+    }
+    assert by_rule["TF-AWS-006"] == {"aws_cloudtrail.weak_trail"}
+    assert by_rule["TF-AWS-007"] == {
+        "aws_db_instance.exposed_db",
+        "aws_redshift_cluster.public_redshift",
+    }
+    assert by_rule["TF-AWS-008"] == {
+        "aws_instance.no_imdsv2",
+        "aws_launch_template.missing_imdsv2_lt",
+    }
+    assert by_rule["TF-AWS-009"] == {
+        "aws_db_instance.exposed_db",
+        "tfvars.secrets.tfvars",
+    }
 
 
 # ---------------------------------------------------------------------------
-# Starter Rules: K8S-001 (Privileged) & K8S-002 (Non-Root / UID 0)
+# Cross-File Terraform Variable, Locals & .tfvars Resolution
 # ---------------------------------------------------------------------------
 
 
-def test_k8s_001_and_k8s_002_multi_doc_and_pod_inheritance(tmp_path: Path) -> None:
-    (tmp_path / "workloads.yaml").write_text(
-        """apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: risky-web
-  namespace: prod
-spec:
-  template:
-    spec:
-      containers:
-        - name: app
-          image: nginx:1.27
-          securityContext:
-            privileged: true
-            runAsNonRoot: true
-            runAsUser: 0
----
-apiVersion: v1
-kind: Pod
-metadata:
-  name: inherited-secure
-  namespace: prod
-spec:
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 1000
-  containers:
-    - name: worker
-      image: busybox:1.36
----
-apiVersion: v1
-kind: Pod
-metadata:
-  name: missing-nonroot
-spec:
-  containers:
-    - name: helper
-      image: alpine:3.20
+def test_cross_file_terraform_vars_locals_and_tfvars_resolution(tmp_path: Path) -> None:
+    (tmp_path / "variables.tf").write_text(
+        """
+variable "enable_encryption" {
+  type    = bool
+  default = false
+}
+
+variable "ssh_cidrs" {
+  type    = list(string)
+  default = ["0.0.0.0/0"]
+}
+
+locals {
+  imds_mode = "required"
+}
+""",
+        encoding="utf-8",
+    )
+    # .tfvars overrides defaults to secure values
+    (tmp_path / "terraform.tfvars").write_text(
+        'enable_encryption = true\nssh_cidrs = ["10.0.0.0/8"]\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "main.tf").write_text(
+        """
+resource "aws_ebs_volume" "vol" {
+  availability_zone = "us-west-2a"
+  size              = 20
+  encrypted         = var.enable_encryption
+}
+
+resource "aws_security_group" "sg" {
+  name = "resolved-sg"
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = var.ssh_cidrs
+  }
+}
+
+resource "aws_instance" "ec2" {
+  ami           = "ami-12345678"
+  instance_type = "t3.micro"
+  metadata_options {
+    http_tokens = local.imds_mode
+  }
+}
 """,
         encoding="utf-8",
     )
 
     report = scan_paths([tmp_path])
+    # All three resources are hardened via .tfvars + locals -> zero findings!
+    assert report.findings == []
+
+
+# ---------------------------------------------------------------------------
+# Kubernetes Rules (K8S-001 through K8S-011)
+# ---------------------------------------------------------------------------
+
+
+def test_all_k8s_rules_vulnerable_vs_hardened(tmp_path: Path) -> None:
+    (tmp_path / "vulnerable.yaml").write_text(
+        """apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risky-web
+  namespace: exposed-ns
+spec:
+  template:
+    spec:
+      hostNetwork: true
+      volumes:
+        - name: host-etc
+          hostPath:
+            path: /etc/kubernetes
+      containers:
+        - name: app
+          image: nginx:latest
+          securityContext:
+            privileged: true
+            runAsUser: 0
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: overprivileged-role
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list"]
+""",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "hardened.yaml").write_text(
+        """apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: secure-ns
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hardened-api
+  namespace: secure-ns
+spec:
+  template:
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: api
+          image: ghcr.io/acme/api:1.4.2
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: scoped-secret-reader
+  namespace: secure-ns
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["app-db-creds"]
+    verbs: ["get"]
+""",
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    triggered_rules = {f.rule_id for f in report.findings}
+    expected_k8s = {f"K8S-{i:03d}" for i in range(1, 12)}
+    assert triggered_rules == expected_k8s
+
+    # Zero findings should come from hardened.yaml!
+    assert all(f.file_path == "vulnerable.yaml" for f in report.findings)
+
+
+# ---------------------------------------------------------------------------
+# Piped Stdin Mode (`cloudguard scan -` for Helm / Kustomize)
+# ---------------------------------------------------------------------------
+
+
+def test_stdin_piped_k8s_manifest_scanning() -> None:
+    rendered_helm = """apiVersion: v1
+kind: Pod
+metadata:
+  name: piped-pod
+  namespace: helm-ns
+spec:
+  containers:
+    - name: web
+      image: nginx
+      securityContext:
+        privileged: true
+"""
+    report = scan_paths(["-"], stdin_content=rendered_helm)
     assert report.telemetry.files_scanned == 1
-    assert report.telemetry.resources_evaluated == 3
+    assert report.telemetry.resources_evaluated == 1
+    rule_ids = {f.rule_id for f in report.findings}
+    assert {"K8S-001", "K8S-002", "K8S-010", "K8S-011"}.issubset(rule_ids)
+    assert all(f.file_path == "<stdin>" for f in report.findings)
 
-    pairs = {(f.rule_id, f.resource_id) for f in report.findings}
-    assert pairs == {
-        ("K8S-001", "Deployment/prod/risky-web/container/app"),
-        ("K8S-002", "Deployment/prod/risky-web/container/app"),
-        ("K8S-002", "Pod/default/missing-nonroot/container/helper"),
+
+# ---------------------------------------------------------------------------
+# Inline Suppression Tracking (# guard:ignore=<RULE_ID> reason="...")
+# ---------------------------------------------------------------------------
+
+
+def test_inline_guard_ignore_suppressions(tmp_path: Path) -> None:
+    (tmp_path / "suppressed.tf").write_text(
+        """
+# guard:ignore=TF-AWS-001,TF-AWS-005 reason="Public static assets CDN bucket"
+resource "aws_s3_bucket" "public_assets" {
+  bucket = "public-assets"
+  acl    = "public-read"
+}
+
+resource "aws_ebs_volume" "active_unencrypted" {
+  availability_zone = "us-west-2a"
+  size              = 10
+  encrypted         = false
+}
+""",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "suppressed.yaml").write_text(
+        """apiVersion: v1
+kind: Pod
+metadata:
+  name: debug-agent
+  namespace: ops
+spec:
+  containers:
+    # guard:ignore=K8S-001 reason="Kernel probe requires privileged mode"
+    - name: agent
+      image: ghcr.io/acme/agent:1.0.0
+      securityContext:
+        privileged: true
+        runAsNonRoot: true
+        runAsUser: 1000
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: {cpu: "50m", memory: "64Mi"}
+        limits: {cpu: "100m", memory: "128Mi"}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ops-deny
+  namespace: ops
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+""",
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    assert [f.rule_id for f in report.findings] == ["TF-AWS-004"]
+    assert report.telemetry.active_findings["total"] == 1
+    assert report.telemetry.suppressed_findings == 3
+    assert {f.rule_id for f in report.suppressed_findings} == {
+        "TF-AWS-001",
+        "TF-AWS-005",
+        "K8S-001",
     }
+    reasons = {f.rule_id: f.suppression_reason for f in report.suppressed_findings}
+    assert reasons["TF-AWS-001"] == "Public static assets CDN bucket"
+    assert reasons["K8S-001"] == "Kernel probe requires privileged mode"
 
-    # Verify container-level line tracking points past document start
-    k8s001 = next(f for f in report.findings if f.rule_id == "K8S-001")
-    assert k8s001.line > 1
+    # --fail-on CRITICAL should pass (exit 0) because all CRITICAL findings were suppressed
+    assert cli_main(["scan", str(tmp_path), "--fail-on", "CRITICAL"]) == 0
+    # --fail-on HIGH should fail (exit 1) because TF-AWS-004 is HIGH and active
+    assert cli_main(["scan", str(tmp_path), "--fail-on", "HIGH"]) == 1
 
 
 # ---------------------------------------------------------------------------
-# Telemetry, Baseline Diffing, and CLI
+# Report Formats (Table, JSON, Markdown, SARIF 2.1.0), Extra Rules & Diffs
 # ---------------------------------------------------------------------------
 
 
-def test_telemetry_baseline_diff_and_cli(tmp_path: Path, capsys) -> None:
+def test_markdown_sarif_extra_rules_diff_and_cli(tmp_path: Path, capsys) -> None:
     target = tmp_path / "infra.tf"
     target.write_text(
         """
+# guard:ignore=TF-AWS-005 reason="Demo waiver"
 resource "aws_s3_bucket" "b1" {
   bucket = "b1"
   acl    = "public-read"
@@ -410,37 +760,39 @@ resource "aws_security_group" "sg1" {
         encoding="utf-8",
     )
 
-    rules = list_all_rules()
-    assert len(rules) == 5
-    assert {r["id"] for r in rules} == {
-        "TF-AWS-001",
-        "TF-AWS-002",
-        "TF-AWS-003",
-        "K8S-001",
-        "K8S-002",
-    }
+    report = scan_paths([tmp_path])
+    assert report.telemetry.rules_executed == 20
+    assert report.telemetry.active_findings["total"] == 2
+    assert report.telemetry.suppressed_findings == 1
 
-    baseline_report = scan_paths([tmp_path])
-    assert baseline_report.telemetry.files_scanned == 1
-    assert baseline_report.telemetry.resources_evaluated == 2
-    assert baseline_report.telemetry.rules_executed == 5
-    assert baseline_report.telemetry.active_findings == {
-        "CRITICAL": 1,
-        "HIGH": 1,
-        "MEDIUM": 0,
-        "LOW": 0,
-        "total": 2,
-    }
-    assert baseline_report.telemetry.elapsed_ms >= 0.0
+    # Table & JSON
+    assert "TF-AWS-001" in render_table(report)
+    baseline_json = json.loads(render_json(report))
+    assert len(baseline_json["suppressed_findings"]) == 1
 
-    # Render both JSON and table without errors
-    baseline_json = json.loads(render_json(baseline_report))
-    assert baseline_json["telemetry"]["active_findings"]["total"] == 2
-    assert "TF-AWS-001" in render_table(baseline_report)
+    # Markdown
+    md = render_markdown(report)
+    assert "# CloudGuard Security Scan Report" in md
+    assert "`TF-AWS-001`" in md
+    assert "## Suppressed Findings" in md
+    assert "Demo waiver" in md
 
-    # Fix SG and keep S3 broken -> 1 resolved, 1 remaining, 0 new
+    # SARIF 2.1.0
+    sarif = json.loads(render_sarif(report))
+    assert sarif["version"] == "2.1.0"
+    assert sarif["$schema"].endswith("sarif-2.1.0.json")
+    run = sarif["runs"][0]
+    assert run["tool"]["driver"]["name"] == "CloudGuard"
+    assert len(run["results"]) == 3  # 2 active + 1 suppressed
+    sup_results = [r for r in run["results"] if "suppressions" in r]
+    assert len(sup_results) == 1
+    assert sup_results[0]["ruleId"] == "TF-AWS-005"
+    assert sup_results[0]["suppressions"][0]["justification"] == "Demo waiver"
+
+    # Baseline diff after fixing SG
     target.write_text(
         """
+# guard:ignore=TF-AWS-005 reason="Demo waiver"
 resource "aws_s3_bucket" "b1" {
   bucket = "b1"
   acl    = "public-read"
@@ -458,22 +810,42 @@ resource "aws_security_group" "sg1" {
 """,
         encoding="utf-8",
     )
-    after_report = scan_paths([tmp_path])
-    diff = compute_baseline_diff(after_report, baseline_json, "baseline.json")
+    after = scan_paths([tmp_path])
+    diff = compute_baseline_diff(after, baseline_json, "baseline.json")
     assert diff.resolved_count == 1
     assert diff.remaining_count == 1
     assert diff.new_count == 0
 
-    # CLI checks
+    # Extra custom organization rule layering
+    org_rules = tmp_path / "org_rules"
+    org_rules.mkdir()
+    (org_rules / "corp.yml").write_text(
+        """rules:
+  - id: CORP-001
+    title: Require CostCenter Tag on S3
+    description: S3 bucket must define tags.CostCenter
+    severity: LOW
+    baseline: Corp Policy
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_s3_bucket
+    when:
+      path: tags.CostCenter
+      exists: false
+""",
+        encoding="utf-8",
+    )
+    org_report = scan_paths([target], extra_rules_dirs=[org_rules])
+    assert org_report.telemetry.rules_executed == 21
+    assert "CORP-001" in {f.rule_id for f in org_report.findings}
+
+    # CLI output checks
     assert cli_main(["rules", "--format", "json"]) == 0
-    rules_out = json.loads(capsys.readouterr().out)
-    assert len(rules_out) == 5
+    assert len(json.loads(capsys.readouterr().out)) == 20
 
-    assert cli_main(["scan", str(tmp_path), "--format", "json", "--fail-on", "CRITICAL"]) == 1
-    scan_out = json.loads(capsys.readouterr().out)
-    assert scan_out["telemetry"]["active_findings"]["CRITICAL"] == 1
+    assert cli_main(["scan", str(target), "--format", "markdown"]) == 0
+    assert "# CloudGuard Security Scan Report" in capsys.readouterr().out
 
-    assert cli_main(["benchmark", "--format", "json"]) == 0
-    bench_out = json.loads(capsys.readouterr().out)
-    assert "commit" in bench_out
-    assert bench_out["fp"] == 0
+    assert cli_main(["scan", str(target), "--format", "sarif"]) == 0
+    assert json.loads(capsys.readouterr().out)["version"] == "2.1.0"

@@ -25,3 +25,135 @@ rules:
               contains: "*"
             - path: Resource
               contains: "*"
+
+  - id: TF-AWS-004
+    title: Storage Encryption at Rest Disabled
+    description: EBS volume, RDS instance, or RDS cluster disables encryption at rest
+    severity: HIGH
+    baseline: CIS AWS
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_ebs_volume
+      - aws_db_instance
+      - aws_rds_cluster
+    remediation: >-
+      Enable encryption at rest by setting encrypted = true on aws_ebs_volume
+      or storage_encrypted = true on aws_db_instance and aws_rds_cluster.
+    when:
+      any:
+        - all:
+            - path: _resource_type
+              equals: aws_ebs_volume
+            - path: encrypted
+              is_true: false
+        - all:
+            - path: _resource_type
+              in:
+                - aws_db_instance
+                - aws_rds_cluster
+            - path: storage_encrypted
+              is_true: false
+
+  - id: TF-AWS-005
+    title: S3 Server-Side Encryption or KMS Key Rotation Disabled
+    description: S3 bucket omits server-side encryption or KMS key disables automatic key rotation
+    severity: HIGH
+    baseline: CIS AWS
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_s3_bucket
+      - aws_kms_key
+    remediation: >-
+      Attach an aws_s3_bucket_server_side_encryption_configuration resource to
+      every S3 bucket and set enable_key_rotation = true on aws_kms_key resources.
+    when:
+      any:
+        - all:
+            - path: _resource_type
+              equals: aws_s3_bucket
+            - path: _has_server_side_encryption
+              is_true: false
+        - all:
+            - path: _resource_type
+              equals: aws_kms_key
+            - path: enable_key_rotation
+              is_true: false
+
+  - id: TF-AWS-006
+    title: CloudTrail Multi-Region Logging or Integrity Validation Disabled
+    description: CloudTrail disables multi-region logging or log file integrity validation
+    severity: HIGH
+    baseline: CIS AWS
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_cloudtrail
+    remediation: >-
+      Set both is_multi_region_trail = true and enable_log_file_validation = true
+      on aws_cloudtrail resources.
+    when:
+      any:
+        - path: is_multi_region_trail
+          is_true: false
+        - path: enable_log_file_validation
+          is_true: false
+
+  - id: TF-AWS-007
+    title: Database or Data Warehouse Publicly Accessible
+    description: RDS database instance or Redshift cluster sets publicly_accessible = true
+    severity: MEDIUM
+    baseline: CIS AWS
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_db_instance
+      - aws_redshift_cluster
+    remediation: >-
+      Set publicly_accessible = false and place database clusters inside
+      private subnets with restricted security group ingress.
+    when:
+      path: publicly_accessible
+      is_true: true
+
+  - id: TF-AWS-008
+    title: EC2 Metadata Service Does Not Enforce IMDSv2
+    description: EC2 instance or launch template does not enforce IMDSv2 (http_tokens = "required")
+    severity: MEDIUM
+    baseline: AWS Guide
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_instance
+      - aws_launch_template
+    remediation: >-
+      Configure metadata_options with http_tokens = "required" to enforce IMDSv2
+      and mitigate SSRF credential theft.
+    when:
+      path: metadata_options.http_tokens
+      not_equals: required
+
+  - id: TF-AWS-009
+    title: Hardcoded Secret or Credential Literal Detected
+    description: Hardcoded secret, token, password, or private key literal in .tf or .tfvars
+    severity: CRITICAL
+    baseline: CWE-798
+    provider: aws
+    target: secret_literals
+    remediation: >-
+      Remove hardcoded credentials from Terraform files and retrieve secrets
+      dynamically via AWS Secrets Manager, SSM Parameter Store, or environment variables.
+    when:
+      any:
+        - path: value
+          matches_regex: '(?:AKIA|ASIA)[0-9A-Z]{16}'
+        - path: value
+          matches_regex: '-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----'
+        - path: value
+          matches_regex: '(?:ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9]{20,})'
+        - all:
+            - path: is_safe_key
+              is_true: false
+            - path: key
+              matches_regex: '(?i)(?:password|passwd|secret|api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|auth[_-]?token|client[_-]?secret|\btoken\b|_token$)'

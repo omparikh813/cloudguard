@@ -47,3 +47,207 @@ rules:
           is_true: false
         - path: effectiveSecurityContext.runAsUser
           equals: 0
+
+  - id: K8S-003
+    title: Privilege Escalation Not Explicitly Disabled
+    description: Container does not explicitly set allowPrivilegeEscalation false
+    severity: HIGH
+    baseline: CIS K8s
+    provider: kubernetes
+    target: containers
+    resource_types:
+      - Pod
+      - Deployment
+      - StatefulSet
+      - DaemonSet
+      - ReplicaSet
+      - ReplicationController
+      - Job
+      - CronJob
+    remediation: >-
+      Set securityContext.allowPrivilegeEscalation to false on every container
+      to prevent child processes from gaining more privileges than their parent.
+    when:
+      path: securityContext.allowPrivilegeEscalation
+      not_equals: false
+
+  - id: K8S-004
+    title: Pod Shares Host Namespace
+    description: Pod enables host namespace sharing (hostNetwork, hostPID, or hostIPC)
+    severity: CRITICAL
+    baseline: NSA/CISA
+    provider: kubernetes
+    target: pod_spec
+    resource_types:
+      - Pod
+      - Deployment
+      - StatefulSet
+      - DaemonSet
+      - ReplicaSet
+      - ReplicationController
+      - Job
+      - CronJob
+    remediation: >-
+      Disable hostNetwork, hostPID, and hostIPC in the pod spec to preserve
+      container isolation from the underlying host node.
+    when:
+      any:
+        - path: hostNetwork
+          is_true: true
+        - path: hostPID
+          is_true: true
+        - path: hostIPC
+          is_true: true
+
+  - id: K8S-005
+    title: Pod Mounts Sensitive Host Path
+    description: Pod mounts sensitive host paths via hostPath (/, /etc, docker.sock, /proc)
+    severity: HIGH
+    baseline: CIS K8s
+    provider: kubernetes
+    target: volumes
+    resource_types:
+      - Pod
+      - Deployment
+      - StatefulSet
+      - DaemonSet
+      - ReplicaSet
+      - ReplicationController
+      - Job
+      - CronJob
+    remediation: >-
+      Remove sensitive hostPath mounts (/, /etc, /proc, docker.sock) and use
+      isolated volume types such as emptyDir, ConfigMap, Secret, or PersistentVolumeClaim.
+    when:
+      path: path
+      matches_regex: '^(?:/|/etc(?:/.*)?|/proc(?:/.*)?|.*docker\.sock)$'
+
+  - id: K8S-006
+    title: Container Does Not Drop ALL Linux Capabilities
+    description: Container does not drop ALL Linux capabilities in securityContext.capabilities.drop
+    severity: MEDIUM
+    baseline: CIS K8s
+    provider: kubernetes
+    target: containers
+    resource_types:
+      - Pod
+      - Deployment
+      - StatefulSet
+      - DaemonSet
+      - ReplicaSet
+      - ReplicationController
+      - Job
+      - CronJob
+    remediation: >-
+      Add "ALL" under securityContext.capabilities.drop and explicitly add back
+      only the minimal capabilities required by the workload.
+    when:
+      path: securityContext.capabilities.drop
+      not_contains_ci: ALL
+
+  - id: K8S-007
+    title: Container Root Filesystem Is Writable
+    description: Container omits readOnlyRootFilesystem true
+    severity: MEDIUM
+    baseline: NSA/CISA
+    provider: kubernetes
+    target: containers
+    resource_types:
+      - Pod
+      - Deployment
+      - StatefulSet
+      - DaemonSet
+      - ReplicaSet
+      - ReplicationController
+      - Job
+      - CronJob
+    remediation: >-
+      Set securityContext.readOnlyRootFilesystem to true and mount emptyDir
+      volumes for any paths that require temporary writes.
+    when:
+      path: securityContext.readOnlyRootFilesystem
+      is_true: false
+
+  - id: K8S-008
+    title: Container Omits CPU or Memory Limits and Requests
+    description: Container omits CPU or memory limits and requests
+    severity: LOW
+    baseline: CIS K8s
+    provider: kubernetes
+    target: containers
+    resource_types:
+      - Pod
+      - Deployment
+      - StatefulSet
+      - DaemonSet
+      - ReplicaSet
+      - ReplicationController
+      - Job
+      - CronJob
+    remediation: >-
+      Define explicit resources.requests and resources.limits for both cpu and
+      memory on every container to prevent resource exhaustion.
+    when:
+      any:
+        - path: resources.limits.cpu
+          exists: false
+        - path: resources.limits.memory
+          exists: false
+        - path: resources.requests.cpu
+          exists: false
+        - path: resources.requests.memory
+          exists: false
+
+  - id: K8S-009
+    title: Overly Permissive RBAC Role or ClusterRole
+    description: Role or ClusterRole grants wildcard (*) verbs/resources or broad secrets read access
+    severity: CRITICAL
+    baseline: CIS K8s
+    provider: kubernetes
+    target: rbac_rules
+    resource_types:
+      - Role
+      - ClusterRole
+    remediation: >-
+      Replace wildcard verbs and resources with least-privilege rules and scope
+      any secrets access to explicit resourceNames.
+    when:
+      any:
+        - path: verbs
+          contains: "*"
+        - path: resources
+          contains: "*"
+        - all:
+            - path: resources
+              contains: secrets
+            - path: verbs
+              contains_any:
+                - get
+                - list
+                - watch
+                - "*"
+            - path: has_resource_names
+              is_true: false
+
+  - id: K8S-011
+    title: Container Image Uses Mutable Latest Tag or Omits Tag
+    description: Container image uses mutable :latest tag or omits an explicit tag/digest
+    severity: LOW
+    baseline: CIS K8s
+    provider: kubernetes
+    target: containers
+    resource_types:
+      - Pod
+      - Deployment
+      - StatefulSet
+      - DaemonSet
+      - ReplicaSet
+      - ReplicationController
+      - Job
+      - CronJob
+    remediation: >-
+      Pin container images to an immutable version tag (e.g., nginx:1.27.2) or
+      SHA256 digest (@sha256:...) instead of :latest or an untagged reference.
+    when:
+      path: image
+      matches_regex: '^(?:[^@]*:latest|(?:[^@/]*/)*[^@/:]+:?)$'

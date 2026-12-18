@@ -25,6 +25,20 @@ SEVERITY_COLORS: dict[str, str] = {
     "LOW": "cyan",
 }
 
+SARIF_LEVEL_MAP: dict[str, str] = {
+    "CRITICAL": "error",
+    "HIGH": "error",
+    "MEDIUM": "warning",
+    "LOW": "note",
+}
+
+SARIF_SECURITY_SEVERITY: dict[str, str] = {
+    "CRITICAL": "9.5",
+    "HIGH": "7.8",
+    "MEDIUM": "5.5",
+    "LOW": "3.0",
+}
+
 
 @dataclass(frozen=True)
 class ParseError:
@@ -213,6 +227,181 @@ def render_json(report: ScanReport) -> str:
     return json.dumps(report.to_dict(), indent=2)
 
 
+def _md_escape(value: str) -> str:
+    return value.replace("|", "\\|").replace("\n", " ").strip()
+
+
+def render_markdown(report: ScanReport) -> str:
+    """Render a ScanReport as GitHub-Flavored Markdown."""
+    t = report.telemetry
+    sev = t.active_findings
+    lines: list[str] = [
+        "# CloudGuard Security Scan Report",
+        "",
+        "## Scan Telemetry",
+        "",
+        "| Metric | Value |",
+        "| :--- | ---: |",
+        f"| Files scanned | {t.files_scanned} |",
+        f"| Resources evaluated | {t.resources_evaluated} |",
+        f"| Rules executed | {t.rules_executed} |",
+        f"| Active findings | {sev['total']} (CRITICAL: {sev['CRITICAL']}, HIGH: {sev['HIGH']}, MEDIUM: {sev['MEDIUM']}, LOW: {sev['LOW']}) |",
+        f"| Suppressed findings | {t.suppressed_findings} |",
+        f"| Elapsed (ms) | {t.elapsed_ms:.2f} |",
+        "",
+    ]
+
+    lines.append("## Active Findings")
+    lines.append("")
+    if report.findings:
+        lines.extend(
+            [
+                "| Rule ID | Severity | Baseline | Resource | Location | Details |",
+                "| :--- | :--- | :--- | :--- | :--- | :--- |",
+            ]
+        )
+        for f in report.findings:
+            detail = _md_escape(f.details or f.description)
+            lines.append(
+                f"| `{f.rule_id}` | **{f.severity}** | {_md_escape(f.baseline)} "
+                f"| `{_md_escape(f.resource_id)}` | `{_md_escape(f.file_path)}:{f.line}` | {detail} |"
+            )
+    else:
+        lines.append("No active misconfigurations found.")
+    lines.append("")
+
+    if report.suppressed_findings:
+        lines.extend(
+            [
+                "## Suppressed Findings",
+                "",
+                "| Rule ID | Severity | Resource | Location | Reason |",
+                "| :--- | :--- | :--- | :--- | :--- |",
+            ]
+        )
+        for f in report.suppressed_findings:
+            lines.append(
+                f"| `{f.rule_id}` | {f.severity} | `{_md_escape(f.resource_id)}` "
+                f"| `{_md_escape(f.file_path)}:{f.line}` | {_md_escape(f.suppression_reason)} |"
+            )
+        lines.append("")
+
+    if report.diff is not None:
+        d = report.diff
+        lines.extend(
+            [
+                "## Baseline Remediation Diff",
+                "",
+                f"- **Baseline:** `{d.baseline_path}`",
+                f"- **Resolved:** {d.resolved_count}",
+                f"- **Remaining:** {d.remaining_count}",
+                f"- **New:** {d.new_count}",
+                "",
+            ]
+        )
+
+    if report.parse_errors:
+        lines.extend(
+            [
+                "## Parse Errors (Skipped Safely)",
+                "",
+                "| File | Error |",
+                "| :--- | :--- |",
+            ]
+        )
+        for err in report.parse_errors:
+            lines.append(f"| `{_md_escape(err.file_path)}` | {_md_escape(err.message)} |")
+        lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_sarif(report: ScanReport) -> str:
+    """Render a ScanReport as SARIF 2.1.0 JSON for GitHub Code Scanning and CI tools."""
+    all_findings = list(report.findings) + list(report.suppressed_findings)
+
+    rules_index: dict[str, dict[str, Any]] = {}
+    for f in all_findings:
+        if f.rule_id in rules_index:
+            continue
+        sev = f.severity.upper()
+        tags = ["security", f.provider]
+        if f.baseline:
+            tags.append(f.baseline)
+        rules_index[f.rule_id] = {
+            "id": f.rule_id,
+            "name": f.title or f.rule_id,
+            "shortDescription": {"text": f.title or f.rule_id},
+            "fullDescription": {"text": f.description or f.title},
+            "help": {
+                "text": f.remediation or f.description,
+                "markdown": f"**{f.rule_id} — {f.title}**\n\n{f.description}\n\n**Remediation:** {f.remediation}",
+            },
+            "defaultConfiguration": {"level": SARIF_LEVEL_MAP.get(sev, "warning")},
+            "properties": {
+                "tags": tags,
+                "precision": "high",
+                "security-severity": SARIF_SECURITY_SEVERITY.get(sev, "5.0"),
+            },
+        }
+
+    results: list[dict[str, Any]] = []
+    for f in all_findings:
+        sev = f.severity.upper()
+        msg_text = f"{f.resource_id}: {f.details or f.description}"
+        result_entry: dict[str, Any] = {
+            "ruleId": f.rule_id,
+            "level": SARIF_LEVEL_MAP.get(sev, "warning"),
+            "message": {"text": msg_text},
+            "locations": [
+                {
+                    "physicalLocation": {
+                        "artifactLocation": {"uri": f.file_path},
+                        "region": {"startLine": max(1, int(f.line))},
+                    }
+                }
+            ],
+            "partialFingerprints": {
+                "primaryLocationLineHash": f.fingerprint,
+            },
+            "properties": {
+                "severity": sev,
+                "baseline": f.baseline,
+                "resource_id": f.resource_id,
+            },
+        }
+        if f.suppressed:
+            result_entry["suppressions"] = [
+                {
+                    "kind": "inSource",
+                    "justification": f.suppression_reason or "Inline guard:ignore directive",
+                }
+            ]
+        results.append(result_entry)
+
+    sarif_doc: dict[str, Any] = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "CloudGuard",
+                        "version": "1.0.0",
+                        "informationUri": "https://github.com/omparikh813/cloudguard",
+                        "rules": [rules_index[k] for k in sorted(rules_index)],
+                    }
+                },
+                "results": results,
+                "properties": {
+                    "telemetry": report.telemetry.to_dict(),
+                },
+            }
+        ],
+    }
+    return json.dumps(sarif_doc, indent=2)
+
+
 def render_table(report: ScanReport, width: int = 120) -> str:
     """Render a ScanReport as a rich terminal table with deterministic telemetry."""
     buffer = StringIO()
@@ -266,6 +455,21 @@ def _write_rich_report(console: Console, report: ScanReport) -> None:
         console.print(table)
     else:
         console.print("[green]No active misconfigurations found.[/green]")
+
+    if report.suppressed_findings:
+        sup_table = Table(title="Suppressed Findings (guard:ignore)", show_header=True)
+        sup_table.add_column("Rule ID", no_wrap=True)
+        sup_table.add_column("Resource")
+        sup_table.add_column("Location")
+        sup_table.add_column("Reason")
+        for f in report.suppressed_findings:
+            sup_table.add_row(
+                f.rule_id,
+                f.resource_id,
+                f"{f.file_path}:{f.line}",
+                f.suppression_reason,
+            )
+        console.print(sup_table)
 
     if report.diff is not None:
         d = report.diff

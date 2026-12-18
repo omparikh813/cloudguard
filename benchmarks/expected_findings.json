@@ -1,5 +1,5 @@
 {
   "schema_version": "1.0",
-  "description": "Ground-truth manifest mapping benchmark fixtures to expected findings (populated in Phase 3).",
+  "description": "Ground-truth manifest mapping benchmark fixtures to expected findings.",
   "expected_findings": []
 }

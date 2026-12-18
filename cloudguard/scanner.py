@@ -1,7 +1,8 @@
-"""Discovery, HCL2/YAML parsing, resource normalization, and hybrid rule engine."""
+"""Discovery, HCL2/YAML parsing, cross-file Terraform resolution, suppressions, and rule engine."""
 
 from __future__ import annotations
 
+import copy
 import fnmatch
 import json
 import re
@@ -13,7 +14,7 @@ from typing import Any
 import hcl2
 import yaml
 
-from cloudguard.checks import PYTHON_RULES, PythonRule
+from cloudguard.checks import PYTHON_RULES, PythonRule, _extract_s3_bucket_ref
 from cloudguard.reporting import (
     SEVERITY_ORDER,
     Finding,
@@ -52,10 +53,62 @@ _TF_BLOCK_LINE_RE = re.compile(
     r'^\s*(resource|data)\s+"([^"]+)"\s+"([^"]+)"\s*\{',
     re.MULTILINE,
 )
+_TF_VAR_LINE_RE = re.compile(r'^\s*variable\s+"([^"]+)"\s*\{', re.MULTILINE)
+_TF_LOCALS_LINE_RE = re.compile(r"^\s*locals\s*\{", re.MULTILINE)
 
 _JSONENCODE_RE = re.compile(
     r"^\s*(?:\$\{)?\s*jsonencode\((.*)\)\s*\}?\s*$",
     re.DOTALL,
+)
+
+_PURE_VAR_REF_RE = re.compile(r"^\s*(?:\$\{)?\s*(var|local)\.([a-zA-Z0-9_-]+)\s*\}?\s*$")
+_INLINE_VAR_REF_RE = re.compile(r"\$\{\s*(var|local)\.([a-zA-Z0-9_-]+)\s*\}")
+
+_SUPPRESSION_RE = re.compile(
+    r'(?:#|//)\s*guard:ignore=([A-Za-z0-9_,\-\*]+)(?:\s+reason=(?:"([^"]*)"|\'([^\']*)\'|(\S+)))?',
+    re.IGNORECASE,
+)
+
+# Non-secret Terraform attribute keys that contain words like "secret", "key", or "token"
+_SAFE_SECRET_KEYS: frozenset[str] = frozenset(
+    {
+        "http_tokens",
+        "kms_key_id",
+        "kms_key_arn",
+        "key_name",
+        "key_pair",
+        "key_id",
+        "key_arn",
+        "secret_id",
+        "secret_arn",
+        "secret_name",
+        "secret_version_id",
+        "password_length",
+        "manage_master_user_password",
+        "master_user_secret_kms_key_id",
+        "iam_database_authentication_enabled",
+        "token_validity_units",
+        "access_token_validity",
+        "refresh_token_validity",
+        "id_token_validity",
+        "kms_master_key_id",
+        "sse_algorithm",
+        "parameter_group_name",
+        "secret_string_wo_version",
+    }
+)
+
+_TF_REFERENCE_PREFIXES: tuple[str, ...] = (
+    "${",
+    "var.",
+    "local.",
+    "data.",
+    "module.",
+    "aws_",
+    "random_",
+    "arn:aws:",
+    "arn:aws-us-gov:",
+    "arn:aws-cn:",
 )
 
 _HCL2_OPTIONS = (
@@ -84,6 +137,8 @@ class ResourceRecord:
     resource_id: str = ""
     namespace: str | None = None
     container_lines: dict[tuple[str, int], int] = field(default_factory=dict)
+    raw_attributes: dict[str, Any] | None = None
+    module_dir: str = ""
 
     def __post_init__(self) -> None:
         if not self.resource_id:
@@ -94,6 +149,8 @@ class ResourceRecord:
                     self.resource_id = f"{self.resource_type}/{self.name}"
             else:
                 self.resource_id = f"{self.resource_type}.{self.name}"
+        if self.raw_attributes is None:
+            self.raw_attributes = copy.deepcopy(self.attributes)
 
 
 class _LineTrackingLoader(yaml.SafeLoader):
@@ -187,7 +244,6 @@ class _GitignoreMatcher:
                 continue
 
             if rule.dir_only and not is_dir:
-                # A directory pattern also ignores descendants inside that directory.
                 parts = rel.split("/")
                 matched = any(
                     fnmatch.fnmatch(part, rule.pattern)
@@ -232,6 +288,8 @@ def discover_files(target_paths: list[Path]) -> list[tuple[Path, Path | None]]:
     seen: set[Path] = set()
 
     for raw_target in target_paths:
+        if str(raw_target) == "-":
+            continue
         target = raw_target.resolve()
         if not target.exists():
             continue
@@ -243,7 +301,6 @@ def discover_files(target_paths: list[Path]) -> list[tuple[Path, Path | None]]:
             continue
 
         matcher = _GitignoreMatcher()
-        # Walk deterministically in sorted order
         stack: list[Path] = [target]
         while stack:
             current = stack.pop(0)
@@ -282,6 +339,77 @@ def discover_files(target_paths: list[Path]) -> list[tuple[Path, Path | None]]:
 
 
 # ---------------------------------------------------------------------------
+# Inline suppression parsing
+# ---------------------------------------------------------------------------
+
+
+def _parse_file_suppressions(raw_text: str) -> tuple[list[str], dict[int, list[tuple[set[str], str]]]]:
+    """Return (lines, line_num -> list[(rule_ids_set, reason)]) for a source file."""
+    lines = raw_text.splitlines()
+    directives: dict[int, list[tuple[set[str], str]]] = {}
+    for idx, line in enumerate(lines, start=1):
+        matches = list(_SUPPRESSION_RE.finditer(line))
+        if not matches:
+            continue
+        for match in matches:
+            raw_ids = match.group(1)
+            rule_set = {
+                token.strip().upper()
+                for token in raw_ids.split(",")
+                if token.strip()
+            }
+            reason = (
+                match.group(2)
+                if match.group(2) is not None
+                else match.group(3)
+                if match.group(3) is not None
+                else match.group(4)
+                if match.group(4) is not None
+                else ""
+            )
+            directives.setdefault(idx, []).append((rule_set, reason.strip()))
+    return lines, directives
+
+
+def _find_suppression_for_line(
+    rule_id: str,
+    target_line: int,
+    lines: list[str],
+    directives: dict[int, list[tuple[set[str], str]]],
+) -> str | None:
+    """Check inline directive on target_line or contiguous comment lines immediately above it."""
+    target_upper = rule_id.upper()
+
+    def _match_line(line_no: int) -> str | None:
+        for rule_set, reason in directives.get(line_no, []):
+            if target_upper in rule_set or "ALL" in rule_set or "*" in rule_set:
+                return reason or "Suppressed via inline guard:ignore directive"
+        return None
+
+    # 1. Check inline on the resource/container line itself
+    hit = _match_line(target_line)
+    if hit is not None:
+        return hit
+
+    # 2. Walk upward through contiguous comment lines directly above target_line
+    cur = target_line - 1
+    while cur >= 1:
+        stripped = lines[cur - 1].strip()
+        if not stripped:
+            # Allow a single blank line only if we haven't left a comment block? No: keep strict adjacency
+            break
+        if stripped.startswith("#") or stripped.startswith("//"):
+            hit = _match_line(cur)
+            if hit is not None:
+                return hit
+            cur -= 1
+        else:
+            break
+
+    return None
+
+
+# ---------------------------------------------------------------------------
 # File parsers and ResourceRecord normalizers
 # ---------------------------------------------------------------------------
 
@@ -296,6 +424,20 @@ def _find_tf_block_lines(text: str) -> dict[tuple[str, str, str], int]:
     return locations
 
 
+def _find_tf_var_lines(text: str) -> dict[str, int]:
+    locations: dict[str, int] = {}
+    for match in _TF_VAR_LINE_RE.finditer(text):
+        locations.setdefault(match.group(1), text.count("\n", 0, match.start()) + 1)
+    return locations
+
+
+def _find_tf_locals_line(text: str) -> int:
+    match = _TF_LOCALS_LINE_RE.search(text)
+    if match:
+        return text.count("\n", 0, match.start()) + 1
+    return 1
+
+
 def _find_json_key_line(text: str, key: str) -> int:
     match = re.search(rf'"{re.escape(key)}"\s*:', text)
     if match:
@@ -303,11 +445,79 @@ def _find_json_key_line(text: str, key: str) -> int:
     return 1
 
 
+def _extract_tf_symbols(
+    parsed: dict[str, Any],
+    display_path: str,
+    raw_text: str,
+    module_dir: str,
+) -> tuple[dict[str, Any], dict[str, Any], list[ResourceRecord]]:
+    """Extract (variables_defaults, locals_map, secret_source_records) from parsed HCL2/tf.json."""
+    var_defaults: dict[str, Any] = {}
+    locals_map: dict[str, Any] = {}
+    aux_records: list[ResourceRecord] = []
+
+    var_lines = _find_tf_var_lines(raw_text) if raw_text else {}
+
+    def _iter_entries(section: Any):
+        if isinstance(section, list):
+            for entry in section:
+                if isinstance(entry, dict):
+                    for k, v in entry.items():
+                        yield k, v
+        elif isinstance(section, dict):
+            for k, v in section.items():
+                yield k, v
+
+    for vname, vbody in _iter_entries(parsed.get("variable")):
+        if isinstance(vbody, dict) and "default" in vbody:
+            var_defaults[vname] = vbody["default"]
+            aux_records.append(
+                ResourceRecord(
+                    provider="aws",
+                    resource_type="terraform_variable",
+                    name=vname,
+                    file_path=display_path,
+                    line=var_lines.get(vname, 1),
+                    attributes={vname: vbody["default"]},
+                    resource_id=f"variable.{vname}",
+                    module_dir=module_dir,
+                )
+            )
+
+    locals_section = parsed.get("locals")
+    locals_line = _find_tf_locals_line(raw_text) if raw_text else 1
+    merged_locals: dict[str, Any] = {}
+    if isinstance(locals_section, list):
+        for entry in locals_section:
+            if isinstance(entry, dict):
+                merged_locals.update(entry)
+    elif isinstance(locals_section, dict):
+        merged_locals.update(locals_section)
+
+    if merged_locals:
+        locals_map.update(merged_locals)
+        aux_records.append(
+            ResourceRecord(
+                provider="aws",
+                resource_type="terraform_locals",
+                name="locals",
+                file_path=display_path,
+                line=locals_line,
+                attributes=merged_locals,
+                resource_id="locals",
+                module_dir=module_dir,
+            )
+        )
+
+    return var_defaults, locals_map, aux_records
+
+
 def _parse_tf_blocks(
     parsed: dict[str, Any],
     display_path: str,
     block_lines: dict[tuple[str, str, str], int],
     raw_text: str = "",
+    module_dir: str = "",
 ) -> list[ResourceRecord]:
     records: list[ResourceRecord] = []
 
@@ -341,6 +551,7 @@ def _parse_tf_blocks(
                         line=line,
                         attributes=attrs,
                         resource_id=f"{full_type}.{rname}",
+                        module_dir=module_dir,
                     )
                 )
 
@@ -348,7 +559,7 @@ def _parse_tf_blocks(
 
 
 def _parse_terraform_plan(
-    data: dict[str, Any], display_path: str, raw_text: str
+    data: dict[str, Any], display_path: str, raw_text: str, module_dir: str = ""
 ) -> list[ResourceRecord]:
     records: list[ResourceRecord] = []
 
@@ -375,6 +586,7 @@ def _parse_terraform_plan(
                     line=line,
                     attributes=attrs,
                     resource_id=address,
+                    module_dir=module_dir,
                 )
             )
         for child in module.get("child_modules", []) or []:
@@ -435,118 +647,383 @@ def _extract_k8s_container_lines(doc: dict[str, Any]) -> dict[tuple[str, int], i
     return lines
 
 
-def parse_file(
-    file_path: Path, display_path: str
-) -> tuple[bool, list[ResourceRecord], list[ParseError]]:
-    """Parse a single candidate file.
+def _parse_k8s_yaml_text(
+    raw_text: str, display_path: str
+) -> tuple[list[ResourceRecord], list[ParseError]]:
+    try:
+        docs = list(yaml.load_all(raw_text, Loader=_LineTrackingLoader))
+    except yaml.YAMLError as exc:
+        return [], [ParseError(file_path=display_path, message=f"YAML parse error: {exc}")]
 
-    Returns (counted_as_scanned, records, parse_errors).
-    Non-IaC JSON or non-Kubernetes YAML files return (False, [], []).
-    """
+    records: list[ResourceRecord] = []
+    for doc in docs:
+        if not isinstance(doc, dict):
+            continue
+        api_version = doc.get("apiVersion")
+        kind = doc.get("kind")
+        if not isinstance(api_version, str) or not isinstance(kind, str):
+            continue
+        if not api_version.strip() or not kind.strip():
+            continue
+
+        doc_line = doc.get("__line__", 1)
+        container_lines = _extract_k8s_container_lines(doc)
+        clean_doc = _strip_line_markers(doc)
+
+        metadata = clean_doc.get("metadata")
+        meta_dict = metadata if isinstance(metadata, dict) else {}
+        name = str(meta_dict.get("name") or "<unnamed>")
+        if kind in CLUSTER_SCOPED_K8S_KINDS:
+            namespace = None
+        else:
+            ns = meta_dict.get("namespace")
+            namespace = str(ns) if ns else "default"
+
+        records.append(
+            ResourceRecord(
+                provider="kubernetes",
+                resource_type=kind,
+                name=name,
+                file_path=display_path,
+                line=doc_line,
+                attributes=clean_doc,
+                namespace=namespace,
+                container_lines=container_lines,
+            )
+        )
+    return records, []
+
+
+@dataclass
+class _ParsedFileResult:
+    counted: bool
+    records: list[ResourceRecord] = field(default_factory=list)
+    aux_secret_records: list[ResourceRecord] = field(default_factory=list)
+    parse_errors: list[ParseError] = field(default_factory=list)
+    var_defaults: dict[str, Any] = field(default_factory=dict)
+    tfvars_values: dict[str, Any] = field(default_factory=dict)
+    locals_values: dict[str, Any] = field(default_factory=dict)
+    module_dir: str = ""
+    raw_text: str = ""
+
+
+def _parse_file_detailed(file_path: Path, display_path: str) -> _ParsedFileResult:
     name_lower = file_path.name.lower()
+    module_dir = str(file_path.parent.resolve())
     try:
         raw_text = file_path.read_text(encoding="utf-8")
     except OSError as exc:
-        return True, [], [ParseError(file_path=display_path, message=str(exc))]
+        return _ParsedFileResult(
+            counted=True,
+            parse_errors=[ParseError(file_path=display_path, message=str(exc))],
+            module_dir=module_dir,
+        )
 
     # Terraform .tf
     if name_lower.endswith(".tf"):
         try:
             parsed = _loads_hcl2(raw_text)
         except Exception as exc:
-            return True, [], [ParseError(file_path=display_path, message=f"HCL2 parse error: {exc}")]
+            return _ParsedFileResult(
+                counted=True,
+                parse_errors=[ParseError(file_path=display_path, message=f"HCL2 parse error: {exc}")],
+                module_dir=module_dir,
+                raw_text=raw_text,
+            )
         block_lines = _find_tf_block_lines(raw_text)
-        records = _parse_tf_blocks(parsed, display_path, block_lines, raw_text)
-        return True, records, []
+        records = _parse_tf_blocks(parsed, display_path, block_lines, raw_text, module_dir)
+        var_defaults, locals_map, aux_records = _extract_tf_symbols(
+            parsed, display_path, raw_text, module_dir
+        )
+        return _ParsedFileResult(
+            counted=True,
+            records=records,
+            aux_secret_records=aux_records,
+            var_defaults=var_defaults,
+            locals_values=locals_map,
+            module_dir=module_dir,
+            raw_text=raw_text,
+        )
 
     # Terraform .tfvars
     if name_lower.endswith(".tfvars"):
         try:
             parsed = _loads_hcl2(raw_text)
         except Exception as exc:
-            return True, [], [ParseError(file_path=display_path, message=f"TFVars parse error: {exc}")]
+            return _ParsedFileResult(
+                counted=True,
+                parse_errors=[ParseError(file_path=display_path, message=f"TFVars parse error: {exc}")],
+                module_dir=module_dir,
+                raw_text=raw_text,
+            )
+        attrs = parsed if isinstance(parsed, dict) else {}
         rec = ResourceRecord(
             provider="aws",
             resource_type="terraform_tfvars",
             name=file_path.name,
             file_path=display_path,
             line=1,
-            attributes=parsed if isinstance(parsed, dict) else {},
+            attributes=attrs,
             resource_id=f"tfvars.{file_path.name}",
+            module_dir=module_dir,
         )
-        return True, [rec], []
+        return _ParsedFileResult(
+            counted=True,
+            records=[rec],
+            tfvars_values=dict(attrs),
+            module_dir=module_dir,
+            raw_text=raw_text,
+        )
 
     # Terraform .tf.json
     if name_lower.endswith(".tf.json"):
         try:
             parsed = json.loads(raw_text)
         except json.JSONDecodeError as exc:
-            return True, [], [ParseError(file_path=display_path, message=f"JSON parse error: {exc}")]
+            return _ParsedFileResult(
+                counted=True,
+                parse_errors=[ParseError(file_path=display_path, message=f"JSON parse error: {exc}")],
+                module_dir=module_dir,
+                raw_text=raw_text,
+            )
         if not isinstance(parsed, dict):
-            return True, [], [ParseError(file_path=display_path, message="Top-level .tf.json value must be an object")]
-        records = _parse_tf_blocks(parsed, display_path, {}, raw_text)
-        return True, records, []
+            return _ParsedFileResult(
+                counted=True,
+                parse_errors=[
+                    ParseError(
+                        file_path=display_path,
+                        message="Top-level .tf.json value must be an object",
+                    )
+                ],
+                module_dir=module_dir,
+                raw_text=raw_text,
+            )
+        records = _parse_tf_blocks(parsed, display_path, {}, raw_text, module_dir)
+        var_defaults, locals_map, aux_records = _extract_tf_symbols(
+            parsed, display_path, raw_text, module_dir
+        )
+        return _ParsedFileResult(
+            counted=True,
+            records=records,
+            aux_secret_records=aux_records,
+            var_defaults=var_defaults,
+            locals_values=locals_map,
+            module_dir=module_dir,
+            raw_text=raw_text,
+        )
 
     # Terraform plan JSON (terraform show -json)
     if name_lower.endswith(".json"):
         try:
             parsed = json.loads(raw_text)
         except json.JSONDecodeError:
-            return False, [], []
+            return _ParsedFileResult(counted=False)
         if not _is_terraform_plan_json(parsed):
-            return False, [], []
-        records = _parse_terraform_plan(parsed, display_path, raw_text)
-        return True, records, []
+            return _ParsedFileResult(counted=False)
+        records = _parse_terraform_plan(parsed, display_path, raw_text, module_dir)
+        return _ParsedFileResult(
+            counted=True,
+            records=records,
+            module_dir=module_dir,
+            raw_text=raw_text,
+        )
 
     # Kubernetes multi-document YAML (.yaml / .yml)
     if name_lower.endswith(".yaml") or name_lower.endswith(".yml"):
-        try:
-            docs = list(yaml.load_all(raw_text, Loader=_LineTrackingLoader))
-        except yaml.YAMLError as exc:
-            return True, [], [ParseError(file_path=display_path, message=f"YAML parse error: {exc}")]
-
-        records: list[ResourceRecord] = []
-        for doc in docs:
-            if not isinstance(doc, dict):
-                continue
-            api_version = doc.get("apiVersion")
-            kind = doc.get("kind")
-            if not isinstance(api_version, str) or not isinstance(kind, str):
-                continue
-            if not api_version.strip() or not kind.strip():
-                continue
-
-            doc_line = doc.get("__line__", 1)
-            container_lines = _extract_k8s_container_lines(doc)
-            clean_doc = _strip_line_markers(doc)
-
-            metadata = clean_doc.get("metadata")
-            meta_dict = metadata if isinstance(metadata, dict) else {}
-            name = str(meta_dict.get("name") or "<unnamed>")
-            if kind in CLUSTER_SCOPED_K8S_KINDS:
-                namespace = None
-            else:
-                ns = meta_dict.get("namespace")
-                namespace = str(ns) if ns else "default"
-
-            records.append(
-                ResourceRecord(
-                    provider="kubernetes",
-                    resource_type=kind,
-                    name=name,
-                    file_path=display_path,
-                    line=doc_line,
-                    attributes=clean_doc,
-                    namespace=namespace,
-                    container_lines=container_lines,
-                )
+        records, errors = _parse_k8s_yaml_text(raw_text, display_path)
+        if errors:
+            return _ParsedFileResult(
+                counted=True, parse_errors=errors, module_dir=module_dir, raw_text=raw_text
             )
-
         if not records:
-            return False, [], []
-        return True, records, []
+            return _ParsedFileResult(counted=False)
+        return _ParsedFileResult(
+            counted=True, records=records, module_dir=module_dir, raw_text=raw_text
+        )
 
-    return False, [], []
+    return _ParsedFileResult(counted=False)
+
+
+def parse_file(
+    file_path: Path, display_path: str
+) -> tuple[bool, list[ResourceRecord], list[ParseError]]:
+    """Parse a single candidate file (public helper)."""
+    res = _parse_file_detailed(file_path, display_path)
+    return res.counted, res.records, res.parse_errors
+
+
+def _parse_stdin_content(raw_text: str, display_path: str = "<stdin>") -> _ParsedFileResult:
+    """Auto-detect and parse stdin stream (Helm/Kustomize YAML, Terraform plan JSON, or HCL2)."""
+    stripped = raw_text.lstrip()
+    if not stripped:
+        return _ParsedFileResult(counted=True, raw_text=raw_text)
+
+    # 1. JSON (Terraform plan JSON or .tf.json)
+    if stripped.startswith("{"):
+        try:
+            parsed = json.loads(raw_text)
+            if isinstance(parsed, dict):
+                if _is_terraform_plan_json(parsed):
+                    return _ParsedFileResult(
+                        counted=True,
+                        records=_parse_terraform_plan(parsed, display_path, raw_text, "<stdin>"),
+                        module_dir="<stdin>",
+                        raw_text=raw_text,
+                    )
+                if "resource" in parsed or "data" in parsed:
+                    records = _parse_tf_blocks(parsed, display_path, {}, raw_text, "<stdin>")
+                    vdef, lmap, aux = _extract_tf_symbols(parsed, display_path, raw_text, "<stdin>")
+                    return _ParsedFileResult(
+                        counted=True,
+                        records=records,
+                        aux_secret_records=aux,
+                        var_defaults=vdef,
+                        locals_values=lmap,
+                        module_dir="<stdin>",
+                        raw_text=raw_text,
+                    )
+        except json.JSONDecodeError:
+            pass
+
+    # 2. Multi-document Kubernetes YAML (e.g., `helm template . | cloudguard scan -`)
+    k8s_records, k8s_errors = _parse_k8s_yaml_text(raw_text, display_path)
+    if k8s_records:
+        return _ParsedFileResult(
+            counted=True, records=k8s_records, module_dir="<stdin>", raw_text=raw_text
+        )
+
+    # 3. Terraform HCL2 fallback
+    try:
+        parsed_hcl = _loads_hcl2(raw_text)
+        block_lines = _find_tf_block_lines(raw_text)
+        tf_records = _parse_tf_blocks(parsed_hcl, display_path, block_lines, raw_text, "<stdin>")
+        vdef, lmap, aux = _extract_tf_symbols(parsed_hcl, display_path, raw_text, "<stdin>")
+        if tf_records or aux:
+            return _ParsedFileResult(
+                counted=True,
+                records=tf_records,
+                aux_secret_records=aux,
+                var_defaults=vdef,
+                locals_values=lmap,
+                module_dir="<stdin>",
+                raw_text=raw_text,
+            )
+    except Exception as hcl_exc:
+        if k8s_errors:
+            return _ParsedFileResult(
+                counted=True, parse_errors=k8s_errors, module_dir="<stdin>", raw_text=raw_text
+            )
+        return _ParsedFileResult(
+            counted=True,
+            parse_errors=[ParseError(file_path=display_path, message=f"Stdin parse error: {hcl_exc}")],
+            module_dir="<stdin>",
+            raw_text=raw_text,
+        )
+
+    if k8s_errors:
+        return _ParsedFileResult(
+            counted=True, parse_errors=k8s_errors, module_dir="<stdin>", raw_text=raw_text
+        )
+    return _ParsedFileResult(counted=True, module_dir="<stdin>", raw_text=raw_text)
+
+
+# ---------------------------------------------------------------------------
+# Cross-file Terraform variable/locals resolution & S3 SSE enrichment
+# ---------------------------------------------------------------------------
+
+
+def _resolve_tf_value(value: Any, variables: dict[str, Any], locals_map: dict[str, Any]) -> Any:
+    """Recursively resolve var.* and local.* references within Terraform attribute structures."""
+    if isinstance(value, dict):
+        return {k: _resolve_tf_value(v, variables, locals_map) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_resolve_tf_value(item, variables, locals_map) for item in value]
+    if not isinstance(value, str):
+        return value
+
+    # Exact reference (preserves bool/int/list/dict types!)
+    pure_match = _PURE_VAR_REF_RE.match(value)
+    if pure_match:
+        scope, name = pure_match.group(1), pure_match.group(2)
+        if scope == "var" and name in variables:
+            return copy.deepcopy(variables[name])
+        if scope == "local" and name in locals_map:
+            return copy.deepcopy(locals_map[name])
+        return value
+
+    # Embedded string interpolation like "arn:aws:s3:::${var.bucket_name}/*"
+    def _sub_inline(match: re.Match[str]) -> str:
+        scope, name = match.group(1), match.group(2)
+        if scope == "var" and name in variables and not isinstance(variables[name], (dict, list)):
+            return str(variables[name])
+        if scope == "local" and name in locals_map and not isinstance(locals_map[name], (dict, list)):
+            return str(locals_map[name])
+        return match.group(0)
+
+    if "${" in value:
+        return _INLINE_VAR_REF_RE.sub(_sub_inline, value)
+    return value
+
+
+def _apply_terraform_resolution(
+    records: list[ResourceRecord],
+    module_vars: dict[str, dict[str, Any]],
+    module_locals: dict[str, dict[str, Any]],
+) -> None:
+    """Resolve var.* and local.* across Terraform files per module directory."""
+    # First resolve locals that reference vars or other locals (2 passes)
+    resolved_locals: dict[str, dict[str, Any]] = {}
+    for mod_dir, lmap in module_locals.items():
+        vmap = module_vars.get(mod_dir, {})
+        cur = copy.deepcopy(lmap)
+        for _ in range(2):
+            cur = {k: _resolve_tf_value(v, vmap, cur) for k, v in cur.items()}
+        resolved_locals[mod_dir] = cur
+
+    for rec in records:
+        if rec.provider != "aws" or rec.resource_type == "terraform_tfvars":
+            continue
+        vmap = module_vars.get(rec.module_dir, {})
+        lmap = resolved_locals.get(rec.module_dir, {})
+        if vmap or lmap:
+            rec.attributes = _resolve_tf_value(rec.attributes, vmap, lmap)
+
+
+def _enrich_terraform_records(records: list[ResourceRecord]) -> None:
+    """Attach cross-resource enrichment fields (e.g., S3 server-side encryption status)."""
+    buckets = [r for r in records if r.resource_type == "aws_s3_bucket"]
+    if not buckets:
+        return
+
+    sse_resources = [
+        r
+        for r in records
+        if r.resource_type == "aws_s3_bucket_server_side_encryption_configuration"
+    ]
+    bucket_by_name: dict[str, ResourceRecord] = {b.name: b for b in buckets}
+    bucket_by_literal: dict[str, ResourceRecord] = {}
+    for b in buckets:
+        lit = b.attributes.get("bucket")
+        if isinstance(lit, str) and lit:
+            bucket_by_literal[lit] = b
+
+    encrypted_bucket_ids: set[str] = set()
+    for sse in sse_resources:
+        ref_name, literal = _extract_s3_bucket_ref(sse.attributes.get("bucket"))
+        target = None
+        if ref_name and ref_name in bucket_by_name:
+            target = bucket_by_name[ref_name]
+        elif literal and literal in bucket_by_literal:
+            target = bucket_by_literal[literal]
+        if target is not None:
+            # Verify rule block exists
+            if sse.attributes.get("rule"):
+                encrypted_bucket_ids.add(target.resource_id)
+
+    for bucket in buckets:
+        inline_sse = bucket.attributes.get("server_side_encryption_configuration")
+        has_sse = bool(inline_sse) or (bucket.resource_id in encrypted_bucket_ids)
+        bucket.attributes["_has_server_side_encryption"] = has_sse
 
 
 # ---------------------------------------------------------------------------
@@ -554,31 +1031,39 @@ def parse_file(
 # ---------------------------------------------------------------------------
 
 
-def load_yaml_rules(rules_dir: Path | None = None) -> list[dict[str, Any]]:
-    """Load declarative YAML rules from rules/*.yml in deterministic order."""
-    directory = rules_dir or default_rules_dir()
-    if not directory.is_dir():
-        return []
+def load_yaml_rules(
+    rules_dir: Path | None = None,
+    extra_rules_dirs: list[Path] | None = None,
+) -> list[dict[str, Any]]:
+    """Load declarative YAML rules from rules/*.yml plus optional extra rule directories."""
+    dirs: list[Path] = [rules_dir or default_rules_dir()]
+    if extra_rules_dirs:
+        dirs.extend(extra_rules_dirs)
 
-    rules: list[dict[str, Any]] = []
-    for yml_path in sorted(directory.glob("*.yml")):
-        data = yaml.safe_load(yml_path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
+    rules_by_id: dict[str, dict[str, Any]] = {}
+    for directory in dirs:
+        if not directory.is_dir():
             continue
-        for rule in data.get("rules", []) or []:
-            if isinstance(rule, dict) and "id" in rule:
-                rule_copy = dict(rule)
-                rule_copy.setdefault("engine", "yaml")
-                rules.append(rule_copy)
-    return rules
+        for yml_path in sorted(directory.glob("*.yml")):
+            data = yaml.safe_load(yml_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                continue
+            for rule in data.get("rules", []) or []:
+                if isinstance(rule, dict) and "id" in rule:
+                    rule_copy = dict(rule)
+                    rule_copy.setdefault("engine", "yaml")
+                    rules_by_id[str(rule_copy["id"])] = rule_copy
+    return sorted(rules_by_id.values(), key=lambda r: str(r["id"]))
 
 
 def list_all_rules(
-    rules_dir: Path | None = None, provider: str | None = None
+    rules_dir: Path | None = None,
+    extra_rules_dirs: list[Path] | None = None,
+    provider: str | None = None,
 ) -> list[dict[str, Any]]:
     """Return unified metadata for all YAML and Python rules sorted by rule ID."""
     all_rules: list[dict[str, Any]] = []
-    for rule in load_yaml_rules(rules_dir):
+    for rule in load_yaml_rules(rules_dir, extra_rules_dirs):
         all_rules.append(
             {
                 "id": rule["id"],
@@ -603,9 +1088,11 @@ def list_all_rules(
 
 
 def _resolve_path(data: Any, dotted_path: str) -> tuple[bool, Any]:
-    """Traverse dotted path into nested dicts. Returns (found, value)."""
+    """Traverse dotted path into nested dicts (and single-element HCL2 block lists)."""
     current = data
     for part in dotted_path.split("."):
+        if isinstance(current, list) and current and isinstance(current[0], dict):
+            current = current[0]
         if isinstance(current, dict) and part in current:
             current = current[part]
         else:
@@ -630,7 +1117,8 @@ def evaluate_condition(cond: dict[str, Any], ctx: dict[str, Any]) -> bool:
 
     if "exists" in cond:
         expected = bool(cond["exists"])
-        if found != expected:
+        actual_exists = found and value is not None and value != ""
+        if actual_exists != expected:
             return False
 
     if "equals" in cond:
@@ -693,6 +1181,16 @@ def evaluate_condition(cond: dict[str, Any], ctx: dict[str, Any]) -> bool:
             if isinstance(value, str) and str(needle) in value:
                 return False
 
+    if "not_contains_ci" in cond:
+        needle_low = str(cond["not_contains_ci"]).lower()
+        if found:
+            if isinstance(value, (list, tuple, set)) and any(
+                str(item).lower() == needle_low for item in value
+            ):
+                return False
+            if isinstance(value, str) and needle_low in value.lower():
+                return False
+
     if "matches_regex" in cond:
         if not found or not isinstance(value, str):
             return False
@@ -718,7 +1216,6 @@ def _decode_policy_document(raw: Any) -> dict[str, Any] | None:
     if not text:
         return None
 
-    # Handle ${jsonencode({...})} or jsonencode({...})
     match = _JSONENCODE_RE.match(text)
     if match:
         inner = match.group(1).strip()
@@ -730,7 +1227,6 @@ def _decode_policy_document(raw: Any) -> dict[str, Any] | None:
         except Exception:
             return None
 
-    # Handle literal JSON string or heredoc JSON
     if text.startswith("{"):
         try:
             doc = json.loads(text)
@@ -832,23 +1328,154 @@ def _extract_k8s_containers(record: ResourceRecord) -> list[tuple[str, int, dict
     return results
 
 
+def _extract_k8s_hostpath_volumes(record: ResourceRecord) -> list[dict[str, Any]]:
+    pod_spec = _extract_k8s_pod_spec(record.attributes)
+    if not pod_spec:
+        return []
+    volumes = pod_spec.get("volumes")
+    if not isinstance(volumes, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for vol in volumes:
+        if not isinstance(vol, dict):
+            continue
+        hp = vol.get("hostPath")
+        if isinstance(hp, dict) and isinstance(hp.get("path"), str):
+            out.append({"name": str(vol.get("name") or ""), "path": hp["path"].strip()})
+    return out
+
+
+def _extract_rbac_rules(record: ResourceRecord) -> list[dict[str, Any]]:
+    raw_rules = record.attributes.get("rules")
+    if not isinstance(raw_rules, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for entry in raw_rules:
+        if not isinstance(entry, dict):
+            continue
+        verbs = _normalize_str_list(entry.get("verbs"))
+        resources = _normalize_str_list(entry.get("resources"))
+        api_groups = _normalize_str_list(entry.get("apiGroups"))
+        resource_names = _normalize_str_list(entry.get("resourceNames"))
+        out.append(
+            {
+                "verbs": verbs,
+                "resources": resources,
+                "apiGroups": api_groups,
+                "resourceNames": resource_names,
+                "has_resource_names": len(resource_names) > 0,
+            }
+        )
+    return out
+
+
+def _is_terraform_reference_string(value: str) -> bool:
+    stripped = value.strip()
+    if not stripped:
+        return True
+    if any(stripped.startswith(prefix) for prefix in _TF_REFERENCE_PREFIXES):
+        return True
+    # Also treat file() / templatefile() / aws_secretsmanager interpolations as references
+    if "${" in stripped and "}" in stripped:
+        return True
+    return False
+
+
+def _extract_secret_candidates(record: ResourceRecord) -> list[dict[str, Any]]:
+    """Flatten raw Terraform string attributes into secret-inspection candidates."""
+    raw = record.raw_attributes if record.raw_attributes is not None else record.attributes
+    candidates: list[dict[str, Any]] = []
+
+    def _walk(obj: Any, key_path: str, leaf_key: str) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if str(k).startswith("_"):
+                    continue
+                next_path = f"{key_path}.{k}" if key_path else str(k)
+                _walk(v, next_path, str(k))
+        elif isinstance(obj, list):
+            for idx, item in enumerate(obj):
+                _walk(item, f"{key_path}[{idx}]", leaf_key)
+        elif isinstance(obj, str):
+            text = obj.strip()
+            if len(text) < 4:
+                return
+            if _is_terraform_reference_string(text):
+                return
+            is_safe_key = leaf_key.lower() in _SAFE_SECRET_KEYS
+            candidates.append(
+                {
+                    "key": leaf_key,
+                    "key_path": key_path,
+                    "value": text,
+                    "is_safe_key": is_safe_key,
+                }
+            )
+
+    _walk(raw, "", "")
+    return candidates
+
+
 def _evaluate_yaml_rule(
-    rule: dict[str, Any], records: list[ResourceRecord]
-) -> list[Finding]:
-    """Evaluate a single declarative YAML rule against all matching resources."""
+    rule: dict[str, Any],
+    records: list[ResourceRecord],
+    aux_secret_records: list[ResourceRecord] | None = None,
+) -> list[tuple[Finding, int]]:
+    """Evaluate a declarative YAML rule, returning (Finding, parent_record_line) tuples."""
     target_types = set(rule.get("resource_types", []))
     target_mode = rule.get("target", "resource")
     condition = rule.get("when", {})
-    findings: list[Finding] = []
+    results: list[tuple[Finding, int]] = []
 
-    for rec in records:
+    eval_records = list(records)
+    if target_mode == "secret_literals" and aux_secret_records:
+        eval_records.extend(aux_secret_records)
+
+    for rec in eval_records:
         if target_types and rec.resource_type not in target_types:
+            continue
+        if target_mode == "secret_literals" and rec.provider != "aws":
             continue
 
         if target_mode == "containers":
             for cname, line, ctx in _extract_k8s_containers(rec):
                 if evaluate_condition(condition, ctx):
-                    findings.append(
+                    results.append(
+                        (
+                            Finding(
+                                rule_id=rule["id"],
+                                title=rule.get("title", rule["id"]),
+                                description=rule.get("description", ""),
+                                severity=str(rule.get("severity", "LOW")).upper(),
+                                baseline=rule.get("baseline", ""),
+                                provider=rec.provider,
+                                resource_type=rec.resource_type,
+                                resource_name=rec.name,
+                                resource_id=f"{rec.resource_id}/container/{cname}",
+                                file_path=rec.file_path,
+                                line=line,
+                                remediation=rule.get("remediation", ""),
+                                details=f"Container '{cname}': {rule.get('description', '')}",
+                            ),
+                            rec.line,
+                        )
+                    )
+
+        elif target_mode == "pod_spec":
+            pod_spec = _extract_k8s_pod_spec(rec.attributes)
+            if pod_spec and evaluate_condition(condition, pod_spec):
+                enabled = [
+                    flag
+                    for flag in ("hostNetwork", "hostPID", "hostIPC")
+                    if pod_spec.get(flag) is True
+                ]
+                detail = (
+                    f"Pod enables {', '.join(enabled)}"
+                    if enabled
+                    else rule.get("description", "")
+                )
+                results.append(
+                    (
                         Finding(
                             rule_id=rule["id"],
                             title=rule.get("title", rule["id"]),
@@ -858,13 +1485,80 @@ def _evaluate_yaml_rule(
                             provider=rec.provider,
                             resource_type=rec.resource_type,
                             resource_name=rec.name,
-                            resource_id=f"{rec.resource_id}/container/{cname}",
+                            resource_id=rec.resource_id,
                             file_path=rec.file_path,
-                            line=line,
+                            line=rec.line,
                             remediation=rule.get("remediation", ""),
-                            details=f"Container '{cname}': {rule.get('description', '')}",
-                        )
+                            details=detail,
+                        ),
+                        rec.line,
                     )
+                )
+
+        elif target_mode == "volumes":
+            bad_paths: list[str] = []
+            for vol in _extract_k8s_hostpath_volumes(rec):
+                if evaluate_condition(condition, vol):
+                    bad_paths.append(vol["path"])
+            if bad_paths:
+                unique_paths = list(dict.fromkeys(bad_paths))
+                results.append(
+                    (
+                        Finding(
+                            rule_id=rule["id"],
+                            title=rule.get("title", rule["id"]),
+                            description=rule.get("description", ""),
+                            severity=str(rule.get("severity", "LOW")).upper(),
+                            baseline=rule.get("baseline", ""),
+                            provider=rec.provider,
+                            resource_type=rec.resource_type,
+                            resource_name=rec.name,
+                            resource_id=rec.resource_id,
+                            file_path=rec.file_path,
+                            line=rec.line,
+                            remediation=rule.get("remediation", ""),
+                            details=f"Sensitive hostPath volume(s): {', '.join(unique_paths)}",
+                        ),
+                        rec.line,
+                    )
+                )
+
+        elif target_mode == "rbac_rules":
+            reasons: list[str] = []
+            for rbac_rule in _extract_rbac_rules(rec):
+                if evaluate_condition(condition, rbac_rule):
+                    parts: list[str] = []
+                    if "*" in rbac_rule.get("verbs", []):
+                        parts.append('verbs=["*"]')
+                    if "*" in rbac_rule.get("resources", []):
+                        parts.append('resources=["*"]')
+                    if "secrets" in rbac_rule.get("resources", []) and not rbac_rule.get(
+                        "has_resource_names"
+                    ):
+                        parts.append("broad secrets read access")
+                    reasons.append(", ".join(parts) or "overly permissive RBAC rule")
+            if reasons:
+                unique_reasons = list(dict.fromkeys(reasons))
+                results.append(
+                    (
+                        Finding(
+                            rule_id=rule["id"],
+                            title=rule.get("title", rule["id"]),
+                            description=rule.get("description", ""),
+                            severity=str(rule.get("severity", "LOW")).upper(),
+                            baseline=rule.get("baseline", ""),
+                            provider=rec.provider,
+                            resource_type=rec.resource_type,
+                            resource_name=rec.name,
+                            resource_id=rec.resource_id,
+                            file_path=rec.file_path,
+                            line=rec.line,
+                            remediation=rule.get("remediation", ""),
+                            details=f"Grants {'; '.join(unique_reasons)}",
+                        ),
+                        rec.line,
+                    )
+                )
 
         elif target_mode == "iam_statements":
             matched_reasons: list[str] = []
@@ -881,45 +1575,81 @@ def _evaluate_yaml_rule(
                     )
             if matched_reasons:
                 unique_reasons = list(dict.fromkeys(matched_reasons))
-                findings.append(
-                    Finding(
-                        rule_id=rule["id"],
-                        title=rule.get("title", rule["id"]),
-                        description=rule.get("description", ""),
-                        severity=str(rule.get("severity", "LOW")).upper(),
-                        baseline=rule.get("baseline", ""),
-                        provider=rec.provider,
-                        resource_type=rec.resource_type,
-                        resource_name=rec.name,
-                        resource_id=rec.resource_id,
-                        file_path=rec.file_path,
-                        line=rec.line,
-                        remediation=rule.get("remediation", ""),
-                        details="; ".join(unique_reasons),
+                results.append(
+                    (
+                        Finding(
+                            rule_id=rule["id"],
+                            title=rule.get("title", rule["id"]),
+                            description=rule.get("description", ""),
+                            severity=str(rule.get("severity", "LOW")).upper(),
+                            baseline=rule.get("baseline", ""),
+                            provider=rec.provider,
+                            resource_type=rec.resource_type,
+                            resource_name=rec.name,
+                            resource_id=rec.resource_id,
+                            file_path=rec.file_path,
+                            line=rec.line,
+                            remediation=rule.get("remediation", ""),
+                            details="; ".join(unique_reasons),
+                        ),
+                        rec.line,
+                    )
+                )
+
+        elif target_mode == "secret_literals":
+            matched_keys: list[str] = []
+            for cand in _extract_secret_candidates(rec):
+                if evaluate_condition(condition, cand):
+                    matched_keys.append(cand["key_path"] or cand["key"])
+            if matched_keys:
+                unique_keys = list(dict.fromkeys(matched_keys))
+                results.append(
+                    (
+                        Finding(
+                            rule_id=rule["id"],
+                            title=rule.get("title", rule["id"]),
+                            description=rule.get("description", ""),
+                            severity=str(rule.get("severity", "LOW")).upper(),
+                            baseline=rule.get("baseline", ""),
+                            provider=rec.provider,
+                            resource_type=rec.resource_type,
+                            resource_name=rec.name,
+                            resource_id=rec.resource_id,
+                            file_path=rec.file_path,
+                            line=rec.line,
+                            remediation=rule.get("remediation", ""),
+                            details=f"Hardcoded secret literal in attribute(s): {', '.join(unique_keys)}",
+                        ),
+                        rec.line,
                     )
                 )
 
         else:  # target_mode == "resource"
-            if evaluate_condition(condition, rec.attributes):
-                findings.append(
-                    Finding(
-                        rule_id=rule["id"],
-                        title=rule.get("title", rule["id"]),
-                        description=rule.get("description", ""),
-                        severity=str(rule.get("severity", "LOW")).upper(),
-                        baseline=rule.get("baseline", ""),
-                        provider=rec.provider,
-                        resource_type=rec.resource_type,
-                        resource_name=rec.name,
-                        resource_id=rec.resource_id,
-                        file_path=rec.file_path,
-                        line=rec.line,
-                        remediation=rule.get("remediation", ""),
-                        details=rule.get("description", ""),
+            ctx = dict(rec.attributes)
+            ctx["_resource_type"] = rec.resource_type
+            if evaluate_condition(condition, ctx):
+                results.append(
+                    (
+                        Finding(
+                            rule_id=rule["id"],
+                            title=rule.get("title", rule["id"]),
+                            description=rule.get("description", ""),
+                            severity=str(rule.get("severity", "LOW")).upper(),
+                            baseline=rule.get("baseline", ""),
+                            provider=rec.provider,
+                            resource_type=rec.resource_type,
+                            resource_name=rec.name,
+                            resource_id=rec.resource_id,
+                            file_path=rec.file_path,
+                            line=rec.line,
+                            remediation=rule.get("remediation", ""),
+                            details=rule.get("description", ""),
+                        ),
+                        rec.line,
                     )
                 )
 
-    return findings
+    return results
 
 
 # ---------------------------------------------------------------------------
@@ -931,30 +1661,68 @@ def scan_paths(
     target_paths: list[Path | str],
     *,
     rules_dir: Path | None = None,
+    extra_rules_dirs: list[Path] | None = None,
     rule_ids: set[str] | None = None,
     min_severity: str | None = None,
+    stdin_content: str | None = None,
 ) -> ScanReport:
     """Execute the full CloudGuard scan pipeline and return a deterministic ScanReport."""
     start = time.perf_counter()
 
-    resolved_targets = [Path(p) for p in target_paths]
-    candidates = discover_files(resolved_targets)
+    use_stdin = stdin_content is not None or any(str(p) == "-" for p in target_paths)
+    fs_targets = [Path(p) for p in target_paths if str(p) != "-"]
+    candidates = discover_files(fs_targets)
 
     files_scanned = 0
     records: list[ResourceRecord] = []
+    aux_secret_records: list[ResourceRecord] = []
     parse_errors: list[ParseError] = []
+
+    module_var_defaults: dict[str, dict[str, Any]] = {}
+    module_tfvars: dict[str, dict[str, Any]] = {}
+    module_locals: dict[str, dict[str, Any]] = {}
+
+    file_suppressions: dict[str, tuple[list[str], dict[int, list[tuple[set[str], str]]]]] = {}
+
+    def _ingest_result(disp: str, res: _ParsedFileResult) -> None:
+        nonlocal files_scanned
+        if res.counted:
+            files_scanned += 1
+        records.extend(res.records)
+        aux_secret_records.extend(res.aux_secret_records)
+        parse_errors.extend(res.parse_errors)
+        if res.var_defaults:
+            module_var_defaults.setdefault(res.module_dir, {}).update(res.var_defaults)
+        if res.tfvars_values:
+            module_tfvars.setdefault(res.module_dir, {}).update(res.tfvars_values)
+        if res.locals_values:
+            module_locals.setdefault(res.module_dir, {}).update(res.locals_values)
+        if res.raw_text:
+            file_suppressions[disp] = _parse_file_suppressions(res.raw_text)
 
     for file_path, base_root in candidates:
         disp = _display_path(file_path, base_root)
-        counted, file_records, file_errors = parse_file(file_path, disp)
-        if counted:
-            files_scanned += 1
-        records.extend(file_records)
-        parse_errors.extend(file_errors)
+        res = _parse_file_detailed(file_path, disp)
+        _ingest_result(disp, res)
+
+    if use_stdin and stdin_content is not None:
+        stdin_res = _parse_stdin_content(stdin_content, display_path="<stdin>")
+        _ingest_result("<stdin>", stdin_res)
+
+    # Merge Terraform variable defaults with .tfvars overrides (.tfvars wins)
+    merged_module_vars: dict[str, dict[str, Any]] = {}
+    for mod_dir in set(module_var_defaults) | set(module_tfvars):
+        merged = dict(module_var_defaults.get(mod_dir, {}))
+        merged.update(module_tfvars.get(mod_dir, {}))
+        merged_module_vars[mod_dir] = merged
+
+    # Resolve cross-file var.* / local.* and attach cross-resource S3 SSE flags
+    _apply_terraform_resolution(records, merged_module_vars, module_locals)
+    _enrich_terraform_records(records)
 
     min_rank = SEVERITY_ORDER.get(min_severity.upper(), 0) if min_severity else 0
 
-    yaml_rules = load_yaml_rules(rules_dir)
+    yaml_rules = load_yaml_rules(rules_dir, extra_rules_dirs)
     active_yaml_rules = [
         r
         for r in yaml_rules
@@ -968,19 +1736,43 @@ def scan_paths(
         and SEVERITY_ORDER.get(r.severity.upper(), 0) >= min_rank
     ]
 
-    raw_findings: list[Finding] = []
+    raw_findings: list[tuple[Finding, int]] = []
     for y_rule in active_yaml_rules:
-        raw_findings.extend(_evaluate_yaml_rule(y_rule, records))
+        raw_findings.extend(_evaluate_yaml_rule(y_rule, records, aux_secret_records))
     for p_rule in active_python_rules:
-        raw_findings.extend(p_rule.fn(records))
+        for finding in p_rule.fn(records):
+            raw_findings.append((finding, finding.line))
 
-    # Deduplicate deterministically by fingerprint and sort
-    deduped: dict[str, Finding] = {}
-    for finding in raw_findings:
-        deduped.setdefault(finding.fingerprint, finding)
+    # Deduplicate deterministically by fingerprint
+    deduped: dict[str, tuple[Finding, int]] = {}
+    for finding, parent_line in raw_findings:
+        deduped.setdefault(finding.fingerprint, (finding, parent_line))
 
-    active_findings = sorted(deduped.values(), key=lambda f: f.sort_key())
+    active_findings: list[Finding] = []
     suppressed_findings: list[Finding] = []
+
+    for finding, parent_line in deduped.values():
+        sup_reason: str | None = None
+        sup_info = file_suppressions.get(finding.file_path)
+        if sup_info is not None:
+            lines, directives = sup_info
+            sup_reason = _find_suppression_for_line(
+                finding.rule_id, finding.line, lines, directives
+            )
+            if sup_reason is None and parent_line != finding.line:
+                sup_reason = _find_suppression_for_line(
+                    finding.rule_id, parent_line, lines, directives
+                )
+
+        if sup_reason is not None:
+            finding.suppressed = True
+            finding.suppression_reason = sup_reason
+            suppressed_findings.append(finding)
+        else:
+            active_findings.append(finding)
+
+    active_findings.sort(key=lambda f: f.sort_key())
+    suppressed_findings.sort(key=lambda f: f.sort_key())
 
     elapsed_ms = (time.perf_counter() - start) * 1000.0
 
@@ -994,7 +1786,7 @@ def scan_paths(
     )
 
     return ScanReport(
-        target_paths=[str(p) for p in resolved_targets],
+        target_paths=[str(p) for p in target_paths],
         findings=active_findings,
         suppressed_findings=suppressed_findings,
         parse_errors=parse_errors,

@@ -29,6 +29,18 @@ S3_PUBLIC_ACCESS_BLOCK_FLAGS: tuple[str, ...] = (
 
 SENSITIVE_PORTS: tuple[int, ...] = (22, 3389, 3306, 5432, 6379, 27017)
 PUBLIC_CIDRS: frozenset[str] = frozenset({"0.0.0.0/0", "::/0"})
+K8S_WORKLOAD_KINDS: frozenset[str] = frozenset(
+    {
+        "Pod",
+        "Deployment",
+        "StatefulSet",
+        "DaemonSet",
+        "ReplicaSet",
+        "ReplicationController",
+        "Job",
+        "CronJob",
+    }
+)
 
 _TF_REF_RE = re.compile(
     r"^(?:\$\{)?(?P<rtype>[a-zA-Z0-9_]+)\.(?P<rname>[a-zA-Z0-9_-]+)(?:\.[a-zA-Z0-9_]+)?\}?$"
@@ -362,6 +374,93 @@ def check_security_group_open_ports(records: list[ResourceRecord]) -> list[Findi
     return findings
 
 
+def _is_restricting_network_policy(rec: ResourceRecord) -> bool:
+    """Return True if a NetworkPolicy restricts ingress and/or egress traffic."""
+    spec = rec.attributes.get("spec")
+    if not isinstance(spec, dict):
+        return False
+
+    policy_types = [str(pt) for pt in _as_list(spec.get("policyTypes"))]
+    has_ingress_key = "ingress" in spec
+    has_egress_key = "egress" in spec
+    ingress_rules = spec.get("ingress")
+    egress_rules = spec.get("egress")
+
+    # Detect wide-open allow-all ingress-only policies like `ingress: [{}]`
+    allow_all_ingress = (
+        isinstance(ingress_rules, list)
+        and len(ingress_rules) == 1
+        and isinstance(ingress_rules[0], dict)
+        and len(ingress_rules[0]) == 0
+    )
+    allow_all_egress = (
+        isinstance(egress_rules, list)
+        and len(egress_rules) == 1
+        and isinstance(egress_rules[0], dict)
+        and len(egress_rules[0]) == 0
+    )
+
+    restricts_ingress = (
+        ("Ingress" in policy_types or has_ingress_key) and not allow_all_ingress
+    )
+    restricts_egress = (
+        ("Egress" in policy_types or has_egress_key) and not allow_all_egress
+    )
+
+    # A default-deny NetworkPolicy with empty spec.podSelector and policyTypes/empty rules restricts traffic.
+    if restricts_ingress or restricts_egress:
+        return True
+    if "podSelector" in spec and not has_ingress_key and not has_egress_key and not policy_types:
+        # In Kubernetes, a NetworkPolicy with no ingress/egress/policyTypes defaults to Ingress deny-all.
+        return True
+    return False
+
+
+def check_k8s_network_policy(records: list[ResourceRecord]) -> list[Finding]:
+    """K8S-010: Workload namespace lacks an associated restricting NetworkPolicy."""
+    rule = _RULE_MAP["K8S-010"]
+    workloads = [
+        r
+        for r in records
+        if r.provider == "kubernetes" and r.resource_type in K8S_WORKLOAD_KINDS
+    ]
+    if not workloads:
+        return []
+
+    protected_namespaces: set[str] = set()
+    for rec in records:
+        if rec.provider == "kubernetes" and rec.resource_type == "NetworkPolicy":
+            if _is_restricting_network_policy(rec):
+                ns = rec.namespace or "default"
+                protected_namespaces.add(ns)
+
+    findings: list[Finding] = []
+    for workload in workloads:
+        ns = workload.namespace or "default"
+        if ns not in protected_namespaces:
+            findings.append(
+                Finding(
+                    rule_id=rule.id,
+                    title=rule.title,
+                    description=rule.description,
+                    severity=rule.severity,
+                    baseline=rule.baseline,
+                    provider=rule.provider,
+                    resource_type=workload.resource_type,
+                    resource_name=workload.name,
+                    resource_id=workload.resource_id,
+                    file_path=workload.file_path,
+                    line=workload.line,
+                    remediation=rule.remediation,
+                    details=(
+                        f"Namespace '{ns}' has no restricting NetworkPolicy "
+                        f"covering workload {workload.resource_id}"
+                    ),
+                )
+            )
+    return findings
+
+
 PYTHON_RULES: list[PythonRule] = [
     PythonRule(
         id="TF-AWS-001",
@@ -395,6 +494,19 @@ PYTHON_RULES: list[PythonRule] = [
             "trusted internal IP ranges or security group references."
         ),
         fn=check_security_group_open_ports,
+    ),
+    PythonRule(
+        id="K8S-010",
+        title="Workload Namespace Lacks Restricting NetworkPolicy",
+        description="Workload namespace lacks an associated restricting NetworkPolicy",
+        severity="MEDIUM",
+        baseline="NSA/CISA",
+        provider="kubernetes",
+        remediation=(
+            "Define a restricting NetworkPolicy in the workload's namespace "
+            "to enforce default-deny ingress/egress and allow only explicit traffic flows."
+        ),
+        fn=check_k8s_network_policy,
     ),
 ]
 
