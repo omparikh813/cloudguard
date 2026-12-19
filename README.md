@@ -31,6 +31,8 @@ cloudguard benchmark
 CloudGuard separates rule configuration from scanning: update active rules with `cloudguard rules`, then run `cloudguard scan` or `cloudguard benchmark` against those active rules.
 
 ### `cloudguard rules`
+Displays the security rules currently active and lets you customize which ones CloudGuard runs. Any changes you make—such as adding custom rules, swapping the rules folder, or setting a minimum risk level—are saved automatically and applied to future `cloudguard scan` and `cloudguard benchmark` runs. Use `--reset` at any time to return to the 20 built-in default rules.
+
 ```bash
 cloudguard rules [--provider aws|kubernetes] [--format table|json] [--rules-dir DIR] [--extra-rules-dir DIR] [--severity LEVEL] [--reset]
 ```
@@ -45,6 +47,8 @@ cloudguard rules [--provider aws|kubernetes] [--format table|json] [--rules-dir 
 | `--format {table,json}` | Output format (default: `table`) |
 
 ### `cloudguard scan`
+Inspects your Terraform and Kubernetes files, folders, or piped command output against the currently active rules. It resolves Terraform variables across files, skips files listed in `.gitignore`, logs syntax errors safely without stopping the run, and reports exact counts of active and ignored issues. It never changes your rule configuration and can export reports in four formats or compare results against an earlier baseline to track fixes.
+
 ```bash
 cloudguard scan <paths... | -> [--format table|json|markdown|sarif] [-o FILE] [--diff-from FILE]
 ```
@@ -57,6 +61,8 @@ cloudguard scan <paths... | -> [--format table|json|markdown|sarif] [-o FILE] [-
 | `--diff-from FILE` | Compare against an earlier JSON report to show `resolved`, `remaining`, and `new` counts |
 
 ### `cloudguard benchmark`
+Measures CloudGuard's accuracy against the labeled insecure and hardened sample files in `benchmarks/` using your active rules. It compares every finding against `expected_findings.json` to calculate exact True Positives, False Positives, False Negatives, Precision, Recall, and F1 stamped with the current Git commit. This gives you a quick, repeatable way to confirm that changes haven't introduced false alarms or missed real security issues.
+
 ```bash
 cloudguard benchmark [--benchmarks-dir DIR] [--format table|json]
 ```
