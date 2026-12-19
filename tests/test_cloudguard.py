@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from cloudguard.cli import main as cli_main
 from cloudguard.reporting import (
     compute_baseline_diff,
@@ -14,6 +16,12 @@ from cloudguard.reporting import (
     render_table,
 )
 from cloudguard.scanner import list_all_rules, scan_paths
+
+
+@pytest.fixture(autouse=True)
+def _isolated_rules_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Isolate persisted CloudGuard rule configuration per test."""
+    monkeypatch.setenv("CLOUDGUARD_CONFIG", str(tmp_path / "rules_config.json"))
 
 
 # ---------------------------------------------------------------------------
@@ -726,10 +734,8 @@ spec:
     assert reasons["TF-AWS-001"] == "Public static assets CDN bucket"
     assert reasons["K8S-001"] == "Kernel probe requires privileged mode"
 
-    # --fail-on CRITICAL should pass (exit 0) because all CRITICAL findings were suppressed
-    assert cli_main(["scan", str(tmp_path), "--fail-on", "CRITICAL"]) == 0
-    # --fail-on HIGH should fail (exit 1) because TF-AWS-004 is HIGH and active
-    assert cli_main(["scan", str(tmp_path), "--fail-on", "HIGH"]) == 1
+    # cloudguard scan always exits 0 on completed scans
+    assert cli_main(["scan", str(tmp_path), "--format", "json"]) == 0
 
 
 # ---------------------------------------------------------------------------
@@ -886,4 +892,77 @@ def test_ground_truth_benchmark_suite_passes(capsys) -> None:
     assert bench["precision"] == 1.0
     assert bench["recall"] == 1.0
     assert bench["f1"] == 1.0
+
+
+def test_rules_config_persists_to_scan_and_benchmark_and_resets(
+    tmp_path: Path, capsys
+) -> None:
+    sample_tf = tmp_path / "bucket.tf"
+    sample_tf.write_text(
+        'resource "aws_s3_bucket" "demo" {\n  bucket = "demo"\n}\n',
+        encoding="utf-8",
+    )
+    org_rules = tmp_path / "org_rules"
+    org_rules.mkdir()
+    (org_rules / "corp.yml").write_text(
+        """rules:
+  - id: CORP-001
+    title: Require CostCenter Tag on S3
+    description: S3 bucket must define tags.CostCenter
+    severity: LOW
+    baseline: Corp Policy
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_s3_bucket
+    when:
+      path: tags.CostCenter
+      exists: false
+""",
+        encoding="utf-8",
+    )
+
+    # 1. Configure extra rules via `cloudguard rules`
+    assert cli_main(["rules", "--extra-rules-dir", str(org_rules), "--format", "json"]) == 0
+    rules_after_add = json.loads(capsys.readouterr().out)
+    assert len(rules_after_add) == 21
+    assert any(r["id"] == "CORP-001" for r in rules_after_add)
+
+    # 2. `cloudguard scan` automatically uses the configured 21 rules
+    assert cli_main(["scan", str(sample_tf), "--format", "json"]) == 0
+    scan_custom = json.loads(capsys.readouterr().out)
+    assert scan_custom["telemetry"]["rules_executed"] == 21
+    assert "CORP-001" in {f["rule_id"] for f in scan_custom["findings"]}
+
+    # 3. Restrict active severity to CRITICAL via `cloudguard rules --severity`
+    assert cli_main(["rules", "--severity", "CRITICAL", "--format", "json"]) == 0
+    crit_rules = json.loads(capsys.readouterr().out)
+    assert all(r["severity"] == "CRITICAL" for r in crit_rules)
+
+    assert cli_main(["scan", str(sample_tf), "--format", "json"]) == 0
+    scan_crit = json.loads(capsys.readouterr().out)
+    assert scan_crit["telemetry"]["rules_executed"] == len(crit_rules)
+    assert {f["rule_id"] for f in scan_crit["findings"]} == {"TF-AWS-001"}
+
+    # Benchmark also respects active rules set via `cloudguard rules`
+    cli_main(["benchmark", "--format", "json"])
+    bench_crit = json.loads(capsys.readouterr().out)
+    assert bench_crit["rules_executed"] == len(crit_rules)
+
+    # 4. Reset rules back to built-in 20 defaults
+    assert cli_main(["rules", "--reset", "--format", "json"]) == 0
+    reset_rules = json.loads(capsys.readouterr().out)
+    assert len(reset_rules) == 20
+
+    assert cli_main(["scan", str(sample_tf), "--format", "json"]) == 0
+    scan_default = json.loads(capsys.readouterr().out)
+    assert scan_default["telemetry"]["rules_executed"] == 20
+    assert "CORP-001" not in {f["rule_id"] for f in scan_default["findings"]}
+
+    # 5. Removed scan flags must be rejected by argparse (SystemExit 2)
+    for forbidden in ("--fail-on", "--rules-dir", "--extra-rules-dir", "--severity"):
+        with pytest.raises(SystemExit) as exc_info:
+            cli_main(["scan", str(sample_tf), forbidden, "HIGH"])
+        assert exc_info.value.code == 2
+
 

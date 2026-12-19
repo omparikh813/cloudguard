@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import fnmatch
 import json
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -174,6 +175,78 @@ _LineTrackingLoader.add_constructor(
 def default_rules_dir() -> Path:
     """Return the default bundled rules/ directory path."""
     return Path(__file__).resolve().parent.parent / "rules"
+
+
+def rules_config_path() -> Path:
+    """Return the path to the persisted active rules configuration file."""
+    override = os.environ.get("CLOUDGUARD_CONFIG")
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".cloudguard" / "rules_config.json"
+
+
+@dataclass
+class RulesConfig:
+    """Persisted active rule configuration managed via `cloudguard rules`."""
+
+    rules_dir: str | None = None
+    extra_rules_dirs: list[str] = field(default_factory=list)
+    min_severity: str | None = None
+
+    def is_default(self) -> bool:
+        return (
+            self.rules_dir is None
+            and not self.extra_rules_dirs
+            and self.min_severity is None
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "rules_dir": self.rules_dir,
+            "extra_rules_dirs": list(self.extra_rules_dirs),
+            "min_severity": self.min_severity,
+        }
+
+
+def load_rules_config() -> RulesConfig:
+    """Load the persisted active rules configuration (or built-in defaults)."""
+    cfg_path = rules_config_path()
+    if not cfg_path.is_file():
+        return RulesConfig()
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return RulesConfig()
+    if not isinstance(data, dict):
+        return RulesConfig()
+
+    rules_dir = data.get("rules_dir")
+    extra = data.get("extra_rules_dirs")
+    min_sev = data.get("min_severity")
+    return RulesConfig(
+        rules_dir=str(rules_dir) if isinstance(rules_dir, str) and rules_dir else None,
+        extra_rules_dirs=[str(p) for p in extra] if isinstance(extra, list) else [],
+        min_severity=str(min_sev).upper() if isinstance(min_sev, str) and min_sev else None,
+    )
+
+
+def save_rules_config(config: RulesConfig) -> Path:
+    """Persist the active rules configuration to disk."""
+    cfg_path = rules_config_path()
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(json.dumps(config.to_dict(), indent=2) + "\n", encoding="utf-8")
+    return cfg_path
+
+
+def reset_rules_config() -> RulesConfig:
+    """Reset the active rules configuration back to built-in defaults."""
+    cfg_path = rules_config_path()
+    try:
+        if cfg_path.exists():
+            cfg_path.unlink()
+    except OSError:
+        pass
+    return RulesConfig()
 
 
 def _loads_hcl2(text: str) -> dict[str, Any]:
@@ -1056,20 +1129,48 @@ def load_yaml_rules(
     return sorted(rules_by_id.values(), key=lambda r: str(r["id"]))
 
 
+def _resolve_active_rule_settings(
+    rules_dir: Path | None = None,
+    extra_rules_dirs: list[Path] | None = None,
+    min_severity: str | None = None,
+) -> tuple[Path | None, list[Path], str | None]:
+    """Resolve effective rule settings by falling back to persisted RulesConfig."""
+    cfg = load_rules_config()
+    eff_rules_dir = rules_dir if rules_dir is not None else (
+        Path(cfg.rules_dir) if cfg.rules_dir else None
+    )
+    eff_extra_dirs = (
+        list(extra_rules_dirs)
+        if extra_rules_dirs is not None
+        else [Path(p) for p in cfg.extra_rules_dirs]
+    )
+    eff_min_sev = min_severity if min_severity is not None else cfg.min_severity
+    return eff_rules_dir, eff_extra_dirs, eff_min_sev
+
+
 def list_all_rules(
     rules_dir: Path | None = None,
     extra_rules_dirs: list[Path] | None = None,
     provider: str | None = None,
+    min_severity: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Return unified metadata for all YAML and Python rules sorted by rule ID."""
+    """Return unified metadata for all active YAML and Python rules sorted by rule ID."""
+    eff_rules_dir, eff_extra_dirs, eff_min_sev = _resolve_active_rule_settings(
+        rules_dir, extra_rules_dirs, min_severity
+    )
+    min_rank = SEVERITY_ORDER.get(eff_min_sev.upper(), 0) if eff_min_sev else 0
+
     all_rules: list[dict[str, Any]] = []
-    for rule in load_yaml_rules(rules_dir, extra_rules_dirs):
+    for rule in load_yaml_rules(eff_rules_dir, eff_extra_dirs):
+        sev = str(rule.get("severity", "LOW")).upper()
+        if SEVERITY_ORDER.get(sev, 0) < min_rank:
+            continue
         all_rules.append(
             {
                 "id": rule["id"],
                 "title": rule.get("title", ""),
                 "description": rule.get("description", ""),
-                "severity": str(rule.get("severity", "LOW")).upper(),
+                "severity": sev,
                 "baseline": rule.get("baseline", ""),
                 "provider": rule.get("provider", ""),
                 "engine": "yaml",
@@ -1077,6 +1178,8 @@ def list_all_rules(
             }
         )
     for py_rule in PYTHON_RULES:
+        if SEVERITY_ORDER.get(py_rule.severity.upper(), 0) < min_rank:
+            continue
         all_rules.append(py_rule.to_metadata())
 
     if provider:
@@ -1720,9 +1823,12 @@ def scan_paths(
     _apply_terraform_resolution(records, merged_module_vars, module_locals)
     _enrich_terraform_records(records)
 
-    min_rank = SEVERITY_ORDER.get(min_severity.upper(), 0) if min_severity else 0
+    eff_rules_dir, eff_extra_dirs, eff_min_sev = _resolve_active_rule_settings(
+        rules_dir, extra_rules_dirs, min_severity
+    )
+    min_rank = SEVERITY_ORDER.get(eff_min_sev.upper(), 0) if eff_min_sev else 0
 
-    yaml_rules = load_yaml_rules(rules_dir, extra_rules_dirs)
+    yaml_rules = load_yaml_rules(eff_rules_dir, eff_extra_dirs)
     active_yaml_rules = [
         r
         for r in yaml_rules

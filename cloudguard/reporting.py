@@ -498,9 +498,11 @@ def render_rules_json(rules: list[dict[str, Any]]) -> str:
     return json.dumps(rules, indent=2)
 
 
-def print_rules_table(rules: list[dict[str, Any]]) -> None:
+def print_rules_table(rules: list[dict[str, Any]], status_note: str = "") -> None:
     """Print the loaded rule catalog to stdout."""
     console = Console()
+    if status_note:
+        console.print(f"[bold cyan]{status_note}[/bold cyan]")
     table = Table(title=f"CloudGuard Rule Catalog ({len(rules)} rules)", show_header=True)
     table.add_column("Rule ID", no_wrap=True)
     table.add_column("Engine", no_wrap=True)

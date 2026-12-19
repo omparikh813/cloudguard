@@ -34,7 +34,9 @@ jobs:
         run: cloudguard benchmark
 
       - name: Verify zero findings on hardened reference fixtures
-        run: cloudguard scan benchmarks/secure --fail-on LOW
+        run: |
+          cloudguard scan benchmarks/secure --format json -o secure.json
+          python -c "import json; d = json.load(open('secure.json')); assert d['telemetry']['active_findings']['total'] == 0, d['findings']"
 
       - name: Verify JSON, Markdown, SARIF, and baseline diff CLI outputs
         run: |

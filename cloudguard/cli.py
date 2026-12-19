@@ -10,7 +10,6 @@ from typing import Sequence
 
 from cloudguard import __version__
 from cloudguard.reporting import (
-    SEVERITY_ORDER,
     compute_baseline_diff,
     print_rules_table,
     print_table,
@@ -20,7 +19,13 @@ from cloudguard.reporting import (
     render_sarif,
     render_table,
 )
-from cloudguard.scanner import list_all_rules, scan_paths
+from cloudguard.scanner import (
+    list_all_rules,
+    load_rules_config,
+    reset_rules_config,
+    save_rules_config,
+    scan_paths,
+)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -39,12 +44,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    # `cloudguard scan`
+    # `cloudguard scan` (pure scan + reporting; rule changes happen in `cloudguard rules`)
     scan_parser = subparsers.add_parser(
         "scan",
         help=(
             "Scan Terraform (.tf, .tf.json, .tfvars, plan JSON), Kubernetes "
-            "(.yaml/.yml), or piped stdin ('-')."
+            "(.yaml/.yml), or piped stdin ('-') using the currently active rules."
         ),
     )
     scan_parser.add_argument(
@@ -66,49 +71,22 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Optional output file path. Defaults to stdout.",
     )
     scan_parser.add_argument(
-        "--rules-dir",
-        type=Path,
-        default=None,
-        help="Replace the built-in YAML rules directory with a custom directory.",
-    )
-    scan_parser.add_argument(
-        "--extra-rules-dir",
-        type=Path,
-        action="append",
-        default=None,
-        help="Additional directory of custom YAML rules to layer on top of built-in rules.",
-    )
-    scan_parser.add_argument(
-        "--severity",
-        choices=("CRITICAL", "HIGH", "MEDIUM", "LOW"),
-        type=str.upper,
-        default=None,
-        help="Minimum severity level to evaluate and report.",
-    )
-    scan_parser.add_argument(
-        "--fail-on",
-        choices=("CRITICAL", "HIGH", "MEDIUM", "LOW", "NONE"),
-        type=str.upper,
-        default="NONE",
-        help="Exit with code 1 if any active finding meets or exceeds this severity (default: NONE).",
-    )
-    scan_parser.add_argument(
         "--diff-from",
         type=Path,
         default=None,
         help="Compare active findings against a prior JSON scan snapshot.",
     )
 
-    # `cloudguard rules`
+    # `cloudguard rules` (inspect and configure active rules for scan & benchmark)
     rules_parser = subparsers.add_parser(
         "rules",
-        help="List loaded CloudGuard security rules.",
+        help="Inspect or configure the active CloudGuard security rules used by scan and benchmark.",
     )
     rules_parser.add_argument(
         "--provider",
         choices=("aws", "kubernetes"),
         default=None,
-        help="Filter rules by provider.",
+        help="Filter displayed rules by provider (display-only).",
     )
     rules_parser.add_argument(
         "--format",
@@ -120,20 +98,32 @@ def _build_parser() -> argparse.ArgumentParser:
         "--rules-dir",
         type=Path,
         default=None,
-        help="Optional custom directory replacing built-in YAML rule files.",
+        help="Replace the active built-in YAML rules directory with a custom directory.",
     )
     rules_parser.add_argument(
         "--extra-rules-dir",
         type=Path,
         action="append",
         default=None,
-        help="Additional custom YAML rules directory to include.",
+        help="Add a custom YAML rules directory on top of the active rules (repeatable).",
+    )
+    rules_parser.add_argument(
+        "--severity",
+        choices=("CRITICAL", "HIGH", "MEDIUM", "LOW"),
+        type=str.upper,
+        default=None,
+        help="Set the active minimum severity level for rules used by scan and benchmark.",
+    )
+    rules_parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="Reset active rules back to the built-in 20 default rules.",
     )
 
     # `cloudguard benchmark`
     bench_parser = subparsers.add_parser(
         "benchmark",
-        help="Run the labeled ground-truth benchmark harness.",
+        help="Run the labeled ground-truth benchmark harness using the currently active rules.",
     )
     bench_parser.add_argument(
         "--benchmarks-dir",
@@ -166,9 +156,6 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
     report = scan_paths(
         args.paths,
-        rules_dir=args.rules_dir,
-        extra_rules_dirs=args.extra_rules_dir,
-        min_severity=args.severity,
         stdin_content=stdin_text,
     )
 
@@ -209,27 +196,73 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         else:
             print_table(report)
 
-    if args.fail_on != "NONE":
-        threshold = SEVERITY_ORDER[args.fail_on]
-        if any(
-            SEVERITY_ORDER.get(f.severity.upper(), 0) >= threshold
-            for f in report.findings
-        ):
-            return 1
-
     return 0
 
 
 def _cmd_rules(args: argparse.Namespace) -> int:
-    rules = list_all_rules(
-        rules_dir=args.rules_dir,
-        extra_rules_dirs=args.extra_rules_dir,
-        provider=args.provider,
-    )
+    cfg = reset_rules_config() if args.reset else load_rules_config()
+    modified = False
+
+    if args.rules_dir is not None:
+        resolved = args.rules_dir.resolve()
+        if not resolved.is_dir():
+            print(
+                f"cloudguard: rules directory not found: {args.rules_dir}",
+                file=sys.stderr,
+            )
+            return 2
+        cfg.rules_dir = str(resolved)
+        modified = True
+
+    if args.extra_rules_dir:
+        existing = list(cfg.extra_rules_dirs)
+        for extra in args.extra_rules_dir:
+            resolved = extra.resolve()
+            if not resolved.is_dir():
+                print(
+                    f"cloudguard: extra rules directory not found: {extra}",
+                    file=sys.stderr,
+                )
+                return 2
+            resolved_str = str(resolved)
+            if resolved_str not in existing:
+                existing.append(resolved_str)
+        cfg.extra_rules_dirs = existing
+        modified = True
+
+    if args.severity is not None:
+        cfg.min_severity = args.severity
+        modified = True
+
+    if modified:
+        save_rules_config(cfg)
+
+    rules = list_all_rules(provider=args.provider)
     if args.format == "json":
         print(render_rules_json(rules))
     else:
-        print_rules_table(rules)
+        note = ""
+        if args.reset and not modified:
+            note = "Active rules reset to built-in defaults."
+        elif modified:
+            parts: list[str] = []
+            if cfg.rules_dir:
+                parts.append(f"rules_dir={cfg.rules_dir}")
+            if cfg.extra_rules_dirs:
+                parts.append(f"extra_rules_dirs={', '.join(cfg.extra_rules_dirs)}")
+            if cfg.min_severity:
+                parts.append(f"min_severity={cfg.min_severity}")
+            note = "Updated active rule configuration: " + " | ".join(parts)
+        elif not cfg.is_default():
+            parts = []
+            if cfg.rules_dir:
+                parts.append(f"rules_dir={cfg.rules_dir}")
+            if cfg.extra_rules_dirs:
+                parts.append(f"extra_rules_dirs={', '.join(cfg.extra_rules_dirs)}")
+            if cfg.min_severity:
+                parts.append(f"min_severity={cfg.min_severity}")
+            note = "Active custom rule configuration: " + " | ".join(parts)
+        print_rules_table(rules, status_note=note)
     return 0
 
 
