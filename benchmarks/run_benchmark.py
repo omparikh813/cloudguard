@@ -187,10 +187,9 @@ def run_cli(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run CloudGuard ground-truth benchmarks.")
-    parser.add_argument("--benchmarks-dir", type=Path, default=None)
     parser.add_argument("--format", choices=("table", "json"), default="table")
     args = parser.parse_args()
-    return run_cli(benchmarks_dir=args.benchmarks_dir, output_format=args.format)
+    return run_cli(output_format=args.format)
 
 
 if __name__ == "__main__":

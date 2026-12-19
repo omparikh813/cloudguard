@@ -64,12 +64,11 @@ cloudguard scan <paths... | -> [--format table|json|markdown|sarif] [-o FILE] [-
 Measures CloudGuard's accuracy against the labeled insecure, hardened, and edge-case sample files in `benchmarks/` using the **20 built-in default rules** (unaffected by custom `cloudguard rules` changes). It compares every finding against `expected_findings.json` to calculate exact True Positives, False Positives, False Negatives, Precision, Recall, and F1 stamped with the current Git commit. This gives you a quick, repeatable way to see both strengths and real edge-case gaps as the scanner improves.
 
 ```bash
-cloudguard benchmark [--benchmarks-dir DIR] [--format table|json]
+cloudguard benchmark [--format table|json]
 ```
 
 | Modifier | What It Does |
 | :--- | :--- |
-| `--benchmarks-dir DIR` | Use a custom benchmark folder instead of `benchmarks/` |
 | `--format {table,json}` | Output format (default: `table`) |
 
 ---

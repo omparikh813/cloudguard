@@ -126,12 +126,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Run the labeled ground-truth benchmark harness against the 20 built-in default rules.",
     )
     bench_parser.add_argument(
-        "--benchmarks-dir",
-        type=Path,
-        default=None,
-        help="Path to the benchmarks directory (defaults to repository benchmarks/).",
-    )
-    bench_parser.add_argument(
         "--format",
         choices=("table", "json"),
         default="table",
@@ -267,10 +261,7 @@ def _cmd_rules(args: argparse.Namespace) -> int:
 
 
 def _cmd_benchmark(args: argparse.Namespace) -> int:
-    bench_dir = (
-        args.benchmarks_dir
-        or Path(__file__).resolve().parent.parent / "benchmarks"
-    )
+    bench_dir = Path(__file__).resolve().parent.parent / "benchmarks"
     runner_path = bench_dir / "run_benchmark.py"
     if not runner_path.is_file():
         print(
