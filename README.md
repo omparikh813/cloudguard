@@ -28,63 +28,43 @@ cloudguard benchmark
 
 ## Commands
 
-CloudGuard has three commands:
-1. **`cloudguard rules`** — View, customize, or reset which rules are active.
-2. **`cloudguard scan`** — Scan files or folders using those active rules.
-3. **`cloudguard benchmark`** — Check scanner accuracy against built-in test samples.
+CloudGuard separates rule configuration from scanning: update active rules with `cloudguard rules`, then run `cloudguard scan` or `cloudguard benchmark` against those active rules.
 
-### 1. View or Change Rules (`cloudguard rules`)
-
-Any rule changes you make here are saved automatically and used by `cloudguard scan` and `cloudguard benchmark` until you reset them.
-
+### `cloudguard rules`
 ```bash
-# See all active rules (starts with 20 built-in rules)
-cloudguard rules
-cloudguard rules --provider aws
-cloudguard rules --provider kubernetes --format json
-
-# Add your own custom YAML rules on top of the built-in rules
-cloudguard rules --extra-rules-dir path/to/org-rules
-
-# Or replace the built-in YAML rules with your own folder
-cloudguard rules --rules-dir path/to/custom-rules
-
-# Only run rules at or above a chosen severity (CRITICAL, HIGH, MEDIUM, LOW)
-cloudguard rules --severity HIGH
-
-# Reset back to the 20 default rules
-cloudguard rules --reset
+cloudguard rules [--provider aws|kubernetes] [--format table|json] [--rules-dir DIR] [--extra-rules-dir DIR] [--severity LEVEL] [--reset]
 ```
 
-### 2. Scan Your Files (`cloudguard scan`)
+| Modifier | What It Does |
+| :--- | :--- |
+| `--rules-dir DIR` | Replace the built-in YAML rules folder with a custom folder |
+| `--extra-rules-dir DIR` | Add a custom YAML rules folder on top of active rules (repeatable) |
+| `--severity {CRITICAL,HIGH,MEDIUM,LOW}` | Only run rules at or above this risk level |
+| `--reset` | Reset active rules back to the 20 built-in defaults |
+| `--provider {aws,kubernetes}` | Filter displayed rules by provider (display-only) |
+| `--format {table,json}` | Output format (default: `table`) |
 
-`cloudguard scan` only scans and formats output—it never changes your active rules.
-
+### `cloudguard scan`
 ```bash
-# Scan a folder, a single file, or multiple files together
-cloudguard scan ./infra
-cloudguard scan ./infra/main.tf
-cloudguard scan main.tf variables.tf terraform.tfvars
-
-# Scan piped output directly from Helm, Kustomize, or Terraform
-helm template my-app ./chart | cloudguard scan -
-kustomize build ./overlays/prod | cloudguard scan -
-terraform show -json tfplan | cloudguard scan -
-
-# Save results to a file in different formats
-cloudguard scan ./infra --format json -o report.json
-cloudguard scan ./infra --format markdown -o report.md
-cloudguard scan ./infra --format sarif -o results.sarif
-
-# Compare against an earlier JSON report to see what you fixed
-cloudguard scan ./infra --diff-from baseline.json
+cloudguard scan <paths... | -> [--format table|json|markdown|sarif] [-o FILE] [--diff-from FILE]
 ```
 
-**Output Formats (`--format`):**
-- `table` *(default)* — Easy-to-read terminal table
-- `json` — Structured data for scripts, dashboards, and `--diff-from`
-- `markdown` — Clean summary for pull requests and docs
-- `sarif` — Standard security format for GitHub Code Scanning and IDEs
+| Modifier | What It Does |
+| :--- | :--- |
+| `paths...` or `-` | One or more files/folders (respects `.gitignore`), or `-` for piped stdin (`helm template`, `kustomize build`, `terraform show -json`) |
+| `--format {table,json,markdown,sarif}` | Output format: `table` *(default)*, `json`, `markdown`, or `sarif` (GitHub Code Scanning) |
+| `-o FILE`, `--output FILE` | Save the report to a file instead of printing to the terminal |
+| `--diff-from FILE` | Compare against an earlier JSON report to show `resolved`, `remaining`, and `new` counts |
+
+### `cloudguard benchmark`
+```bash
+cloudguard benchmark [--benchmarks-dir DIR] [--format table|json]
+```
+
+| Modifier | What It Does |
+| :--- | :--- |
+| `--benchmarks-dir DIR` | Use a custom benchmark folder instead of `benchmarks/` |
+| `--format {table,json}` | Output format (default: `table`) |
 
 ---
 
@@ -109,31 +89,13 @@ cloudguard scan ./infra --format json -o baseline.json
 cloudguard scan ./infra --diff-from baseline.json
 ```
 
-**Ignore an approved exception in code (`# guard:ignore`):**
-Sometimes a finding is intentional and approved by your team (for example, a public S3 bucket hosting website files). Put a `# guard:ignore` comment directly **above** the resource or container—or on the same line—along with a short `reason`:
+**Ignore an approved exception (`# guard:ignore`):**
+Place `# guard:ignore=<RULE_ID> reason="..."` directly above (or on) a resource or container (use commas for multiple rules, e.g., `TF-AWS-001,TF-AWS-005`). Ignored items are hidden from active issues and listed separately under **Suppressed Findings**:
 
-- Ignore one rule: `# guard:ignore=TF-AWS-001 reason="Public website assets"`
-- Ignore multiple rules at once: `# guard:ignore=TF-AWS-001,TF-AWS-005 reason="Public CDN bucket"`
-
-Terraform example:
 ```hcl
-# guard:ignore=TF-AWS-001 reason="Public static website bucket"
-resource "aws_s3_bucket" "public_assets" {
-  bucket = "my-public-site-assets"
-}
+# guard:ignore=TF-AWS-001 reason="Public website bucket"
+resource "aws_s3_bucket" "site" { bucket = "my-site" }
 ```
-
-Kubernetes example:
-```yaml
-containers:
-  # guard:ignore=K8S-001 reason="Node monitoring agent requires host access"
-  - name: node-agent
-    image: ghcr.io/acme/agent:1.2.0
-    securityContext:
-      privileged: true
-```
-
-When you run `cloudguard scan`, ignored items are removed from active issues and listed separately under **Suppressed Findings** with your reason so exceptions stay visible and auditable.
 
 ---
 
