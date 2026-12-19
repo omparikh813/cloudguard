@@ -1,0 +1,72 @@
+# Hardened Kubernetes CronJob & Job with digest-pinned images and NetworkPolicy
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: batch-default-deny
+  namespace: batch-prod
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nightly-reconcile
+  namespace: batch-prod
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10002
+          containers:
+            - name: reconciler
+              image: ghcr.io/acme/reconciler@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+              securityContext:
+                privileged: false
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: "100m"
+                  memory: "128Mi"
+                limits:
+                  cpu: "250m"
+                  memory: "256Mi"
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: schema-migrate
+  namespace: batch-prod
+spec:
+  template:
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10002
+      containers:
+        - name: migrate
+          image: ghcr.io/acme/migrator:4.2.0
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "200m"
+              memory: "256Mi"

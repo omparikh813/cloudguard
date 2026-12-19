@@ -28,10 +28,10 @@ cloudguard benchmark
 
 ## Commands
 
-CloudGuard separates rule configuration from scanning: update active rules with `cloudguard rules`, then run `cloudguard scan` or `cloudguard benchmark` against those active rules.
+CloudGuard separates rule configuration from scanning: update active rules for `cloudguard scan` via `cloudguard rules`, while `cloudguard benchmark` always tests the 20 built-in default rules.
 
 ### `cloudguard rules`
-Displays the security rules currently active and lets you customize which ones CloudGuard runs. Any changes you make—such as adding custom rules, swapping the rules folder, or setting a minimum risk level—are saved automatically and applied to future `cloudguard scan` and `cloudguard benchmark` runs. Use `--reset` at any time to return to the 20 built-in default rules.
+Displays the security rules currently active and lets you customize which ones `cloudguard scan` runs. Any changes you make—such as adding custom rules, swapping the rules folder, or setting a minimum risk level—are saved automatically for future scans. Use `--reset` at any time to return to the 20 built-in default rules.
 
 ```bash
 cloudguard rules [--provider aws|kubernetes] [--format table|json] [--rules-dir DIR] [--extra-rules-dir DIR] [--severity LEVEL] [--reset]
@@ -61,7 +61,7 @@ cloudguard scan <paths... | -> [--format table|json|markdown|sarif] [-o FILE] [-
 | `--diff-from FILE` | Compare against an earlier JSON report to show `resolved`, `remaining`, and `new` counts |
 
 ### `cloudguard benchmark`
-Measures CloudGuard's accuracy against the labeled insecure and hardened sample files in `benchmarks/` using your active rules. It compares every finding against `expected_findings.json` to calculate exact True Positives, False Positives, False Negatives, Precision, Recall, and F1 stamped with the current Git commit. This gives you a quick, repeatable way to confirm that changes haven't introduced false alarms or missed real security issues.
+Measures CloudGuard's accuracy against the labeled insecure, hardened, and edge-case sample files in `benchmarks/` using the **20 built-in default rules** (unaffected by custom `cloudguard rules` changes). It compares every finding against `expected_findings.json` to calculate exact True Positives, False Positives, False Negatives, Precision, Recall, and F1 stamped with the current Git commit. This gives you a quick, repeatable way to see both strengths and real edge-case gaps as the scanner improves.
 
 ```bash
 cloudguard benchmark [--benchmarks-dir DIR] [--format table|json]
@@ -95,6 +95,11 @@ cloudguard scan ./infra --format json -o baseline.json
 cloudguard scan ./infra --diff-from baseline.json
 ```
 
+**Verify scanner accuracy with the built-in benchmark (always uses the 20 default rules):**
+```bash
+cloudguard benchmark
+```
+
 **Ignore an approved exception (`# guard:ignore`):**
 Place `# guard:ignore=<RULE_ID> reason="..."` directly above (or on) a resource or container (use commas for multiple rules, e.g., `TF-AWS-001,TF-AWS-005`). Ignored items are hidden from active issues and listed separately under **Suppressed Findings**:
 
@@ -110,8 +115,25 @@ resource "aws_s3_bucket" "site" { bucket = "my-site" }
 - **AWS Terraform (`TF-AWS-001` – `TF-AWS-009`):** Public S3 buckets, overly broad IAM permissions (`*`), open SSH/database firewall ports, unencrypted disks and databases, missing S3 encryption or KMS key rotation, incomplete CloudTrail logging, publicly exposed RDS/Redshift databases, EC2 instances missing IMDSv2, and hardcoded passwords/keys.
 - **Kubernetes (`K8S-001` – `K8S-011`):** Privileged containers, containers running as root, missing privilege-escalation locks, host network/PID/IPC sharing, risky host folder mounts (`/`, `/etc`, `docker.sock`, `/proc`), Linux capabilities not dropped, writable root filesystems, missing CPU/memory limits, overly broad RBAC roles or secrets access, namespaces missing a `NetworkPolicy`, and images using `:latest` or no version tag.
 
-## Test & Benchmark Sample Sources
+## Benchmark Results
 
-- **Bridgecrew TerraGoat** (Apache-2.0, https://github.com/bridgecrewio/terragoat): `benchmarks/vulnerable/terragoat_s3.tf`, `benchmarks/vulnerable/terragoat_ec2.tf`
-- **Kubernetes Goat** (MIT, https://github.com/madhuakula/kubernetes-goat): `benchmarks/vulnerable/k8s_goat_docker_bench.yaml`, `benchmarks/vulnerable/k8s_goat_health_check.yaml`
-- **CloudGuard Curated Samples:** Custom insecure and hardened reference configs in `benchmarks/vulnerable/` and `benchmarks/secure/`
+Run `cloudguard benchmark` to verify CloudGuard's 20 built-in rules against all 27 sample configuration files in `benchmarks/vulnerable/` and `benchmarks/secure/` (including edge cases targeting dynamic Terraform blocks, cross-module inputs, label-scoped NetworkPolicies, and account-level EBS encryption):
+
+| Metric | Result |
+| :--- | ---: |
+| Configuration files scanned | 27 |
+| Resources evaluated | 86 |
+| Rules covered | 20 / 20 |
+| Parse errors | 0 |
+| True Positives | 90 |
+| False Positives | 1 |
+| False Negatives | 3 |
+| **Precision** | **0.9890** |
+| **Recall** | **0.9677** |
+| **F1 Score** | **0.9783** |
+
+### Test & Benchmark Sample Sources
+
+- **Bridgecrew TerraGoat** (Apache-2.0, https://github.com/bridgecrewio/terragoat): `benchmarks/vulnerable/terragoat_s3.tf`, `benchmarks/vulnerable/terragoat_ec2.tf`, `benchmarks/vulnerable/terragoat_db_app.tf`, `benchmarks/vulnerable/terragoat_kms.tf`
+- **Kubernetes Goat** (MIT, https://github.com/madhuakula/kubernetes-goat): `benchmarks/vulnerable/k8s_goat_docker_bench.yaml`, `benchmarks/vulnerable/k8s_goat_health_check.yaml`, `benchmarks/vulnerable/k8s_goat_system_monitor.yaml`
+- **CloudGuard Curated & Edge-Case Samples:** Custom insecure, hardened, and adversarial reference configs in `benchmarks/vulnerable/` and `benchmarks/secure/`

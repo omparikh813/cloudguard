@@ -77,10 +77,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Compare active findings against a prior JSON scan snapshot.",
     )
 
-    # `cloudguard rules` (inspect and configure active rules for scan & benchmark)
+    # `cloudguard rules` (inspect and configure active rules for scan)
     rules_parser = subparsers.add_parser(
         "rules",
-        help="Inspect or configure the active CloudGuard security rules used by scan and benchmark.",
+        help="Inspect or configure the active CloudGuard security rules used by scan.",
     )
     rules_parser.add_argument(
         "--provider",
@@ -112,7 +112,7 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=("CRITICAL", "HIGH", "MEDIUM", "LOW"),
         type=str.upper,
         default=None,
-        help="Set the active minimum severity level for rules used by scan and benchmark.",
+        help="Set the active minimum severity level for rules used by scan.",
     )
     rules_parser.add_argument(
         "--reset",
@@ -123,7 +123,7 @@ def _build_parser() -> argparse.ArgumentParser:
     # `cloudguard benchmark`
     bench_parser = subparsers.add_parser(
         "benchmark",
-        help="Run the labeled ground-truth benchmark harness using the currently active rules.",
+        help="Run the labeled ground-truth benchmark harness against the 20 built-in default rules.",
     )
     bench_parser.add_argument(
         "--benchmarks-dir",

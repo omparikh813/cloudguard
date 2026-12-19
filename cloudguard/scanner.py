@@ -1153,11 +1153,17 @@ def list_all_rules(
     extra_rules_dirs: list[Path] | None = None,
     provider: str | None = None,
     min_severity: str | None = None,
+    use_saved_config: bool = True,
 ) -> list[dict[str, Any]]:
     """Return unified metadata for all active YAML and Python rules sorted by rule ID."""
-    eff_rules_dir, eff_extra_dirs, eff_min_sev = _resolve_active_rule_settings(
-        rules_dir, extra_rules_dirs, min_severity
-    )
+    if use_saved_config:
+        eff_rules_dir, eff_extra_dirs, eff_min_sev = _resolve_active_rule_settings(
+            rules_dir, extra_rules_dirs, min_severity
+        )
+    else:
+        eff_rules_dir = rules_dir
+        eff_extra_dirs = list(extra_rules_dirs) if extra_rules_dirs is not None else []
+        eff_min_sev = min_severity
     min_rank = SEVERITY_ORDER.get(eff_min_sev.upper(), 0) if eff_min_sev else 0
 
     all_rules: list[dict[str, Any]] = []
@@ -1768,6 +1774,7 @@ def scan_paths(
     rule_ids: set[str] | None = None,
     min_severity: str | None = None,
     stdin_content: str | None = None,
+    use_saved_config: bool = True,
 ) -> ScanReport:
     """Execute the full CloudGuard scan pipeline and return a deterministic ScanReport."""
     start = time.perf_counter()
@@ -1823,9 +1830,14 @@ def scan_paths(
     _apply_terraform_resolution(records, merged_module_vars, module_locals)
     _enrich_terraform_records(records)
 
-    eff_rules_dir, eff_extra_dirs, eff_min_sev = _resolve_active_rule_settings(
-        rules_dir, extra_rules_dirs, min_severity
-    )
+    if use_saved_config:
+        eff_rules_dir, eff_extra_dirs, eff_min_sev = _resolve_active_rule_settings(
+            rules_dir, extra_rules_dirs, min_severity
+        )
+    else:
+        eff_rules_dir = rules_dir
+        eff_extra_dirs = list(extra_rules_dirs) if extra_rules_dirs is not None else []
+        eff_min_sev = min_severity
     min_rank = SEVERITY_ORDER.get(eff_min_sev.upper(), 0) if eff_min_sev else 0
 
     yaml_rules = load_yaml_rules(eff_rules_dir, eff_extra_dirs)

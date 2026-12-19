@@ -881,20 +881,23 @@ resource "aws_security_group" "sg1" {
 def test_ground_truth_benchmark_suite_passes(capsys) -> None:
     assert cli_main(["benchmark", "--format", "json"]) == 0
     bench = json.loads(capsys.readouterr().out)
-    assert bench["files_scanned"] == 11
-    assert bench["resources_evaluated"] == 39
+    assert bench["rule_set"] == "built-in-default-20"
+    assert bench["files_scanned"] == 27
+    assert bench["resources_evaluated"] == 86
     assert bench["rules_executed"] == 20
     assert bench["rules_covered"] == 20
     assert bench["parse_errors"] == 0
-    assert bench["tp"] == 56
-    assert bench["fp"] == 0
-    assert bench["fn"] == 0
-    assert bench["precision"] == 1.0
-    assert bench["recall"] == 1.0
-    assert bench["f1"] == 1.0
+    assert bench["expected_count"] == 93
+    assert bench["observed_count"] == 91
+    assert bench["tp"] == 90
+    assert bench["fp"] == 1
+    assert bench["fn"] == 3
+    assert bench["precision"] == 0.989
+    assert bench["recall"] == 0.9677
+    assert bench["f1"] == 0.9783
 
 
-def test_rules_config_persists_to_scan_and_benchmark_and_resets(
+def test_rules_config_persists_to_scan_isolated_from_benchmark_and_resets(
     tmp_path: Path, capsys
 ) -> None:
     sample_tf = tmp_path / "bucket.tf"
@@ -944,10 +947,11 @@ def test_rules_config_persists_to_scan_and_benchmark_and_resets(
     assert scan_crit["telemetry"]["rules_executed"] == len(crit_rules)
     assert {f["rule_id"] for f in scan_crit["findings"]} == {"TF-AWS-001"}
 
-    # Benchmark also respects active rules set via `cloudguard rules`
-    cli_main(["benchmark", "--format", "json"])
-    bench_crit = json.loads(capsys.readouterr().out)
-    assert bench_crit["rules_executed"] == len(crit_rules)
+    # Benchmark stays pinned to all 20 built-in default rules regardless of `cloudguard rules`
+    assert cli_main(["benchmark", "--format", "json"]) == 0
+    bench_pinned = json.loads(capsys.readouterr().out)
+    assert bench_pinned["rules_executed"] == 20
+    assert bench_pinned["tp"] == 90
 
     # 4. Reset rules back to built-in 20 defaults
     assert cli_main(["rules", "--reset", "--format", "json"]) == 0

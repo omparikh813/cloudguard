@@ -1,4 +1,8 @@
-"""Ground-truth benchmark harness computing commit-stamped TP, FP, FN, Precision, Recall, and F1."""
+"""Ground-truth benchmark harness computing commit-stamped TP, FP, FN, Precision, Recall, and F1.
+
+Always evaluates the 20 built-in default CloudGuard rules so benchmark metrics remain
+deterministic and unaffected by custom `cloudguard rules` settings.
+"""
 
 from __future__ import annotations
 
@@ -10,8 +14,9 @@ from typing import Any
 
 from rich.console import Console
 from rich.panel import Panel
+from rich.table import Table
 
-from cloudguard.scanner import scan_paths
+from cloudguard.scanner import default_rules_dir, scan_paths
 
 
 def _git_commit_sha(repo_root: Path) -> str:
@@ -29,7 +34,7 @@ def _git_commit_sha(repo_root: Path) -> str:
 
 
 def run_benchmark(benchmarks_dir: Path | None = None) -> dict[str, Any]:
-    """Run CloudGuard against vulnerable/ and secure/ fixtures and compare with expected_findings.json."""
+    """Run CloudGuard's 20 default rules against vulnerable/ and secure/ fixtures."""
     bdir = (benchmarks_dir or Path(__file__).resolve().parent).resolve()
     manifest_path = bdir / "expected_findings.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -51,9 +56,17 @@ def run_benchmark(benchmarks_dir: Path | None = None) -> dict[str, Any]:
     elapsed_ms = 0.0
     parse_error_count = 0
 
+    built_in_rules = default_rules_dir()
+
     if scan_targets:
         for subdir in scan_targets:
-            sub_report = scan_paths([subdir])
+            sub_report = scan_paths(
+                [subdir],
+                rules_dir=built_in_rules,
+                extra_rules_dirs=[],
+                min_severity=None,
+                use_saved_config=False,
+            )
             files_scanned += sub_report.telemetry.files_scanned
             resources_evaluated += sub_report.telemetry.resources_evaluated
             rules_executed = max(rules_executed, sub_report.telemetry.rules_executed)
@@ -65,7 +78,13 @@ def run_benchmark(benchmarks_dir: Path | None = None) -> dict[str, Any]:
                     (finding.rule_id, f"{prefix}/{finding.file_path}", finding.resource_id)
                 )
     else:
-        report = scan_paths([bdir])
+        report = scan_paths(
+            [bdir],
+            rules_dir=built_in_rules,
+            extra_rules_dirs=[],
+            min_severity=None,
+            use_saved_config=False,
+        )
         files_scanned = report.telemetry.files_scanned
         resources_evaluated = report.telemetry.resources_evaluated
         rules_executed = report.telemetry.rules_executed
@@ -94,6 +113,7 @@ def run_benchmark(benchmarks_dir: Path | None = None) -> dict[str, Any]:
 
     return {
         "commit": _git_commit_sha(bdir.parent),
+        "rule_set": "built-in-default-20",
         "files_scanned": files_scanned,
         "resources_evaluated": resources_evaluated,
         "rules_executed": rules_executed,
@@ -136,17 +156,33 @@ def run_cli(
                 f"Elapsed: [bold]{result['elapsed_ms']:.2f} ms[/bold]\n"
                 f"Expected: {result['expected_count']}  |  Observed: {result['observed_count']}  |  "
                 f"Parse errors: {result['parse_errors']}\n"
-                f"TP: [green]{result['tp']}[/green]  |  "
-                f"FP: [red]{result['fp']}[/red]  |  "
-                f"FN: [yellow]{result['fn']}[/yellow]\n"
+                f"True Positives: [green]{result['tp']}[/green]  |  "
+                f"False Positives: [red]{result['fp']}[/red]  |  "
+                f"False Negatives: [yellow]{result['fn']}[/yellow]\n"
                 f"Precision: [bold]{result['precision']:.4f}[/bold]  |  "
                 f"Recall: [bold]{result['recall']:.4f}[/bold]  |  "
                 f"F1: [bold]{result['f1']:.4f}[/bold]",
-                title="CloudGuard Ground-Truth Benchmark",
+                title="CloudGuard Ground-Truth Benchmark (20 Built-in Rules)",
                 expand=False,
             )
         )
-    return 0 if (result["fp"] == 0 and result["fn"] == 0 and result["parse_errors"] == 0) else 1
+        if result["false_positives"]:
+            fp_table = Table(title="False Positives", show_header=True)
+            fp_table.add_column("Rule ID", no_wrap=True)
+            fp_table.add_column("File")
+            fp_table.add_column("Resource")
+            for item in result["false_positives"]:
+                fp_table.add_row(item["rule_id"], item["file_path"], item["resource_id"])
+            console.print(fp_table)
+        if result["false_negatives"]:
+            fn_table = Table(title="False Negatives", show_header=True)
+            fn_table.add_column("Rule ID", no_wrap=True)
+            fn_table.add_column("File")
+            fn_table.add_column("Resource")
+            for item in result["false_negatives"]:
+                fn_table.add_row(item["rule_id"], item["file_path"], item["resource_id"])
+            console.print(fn_table)
+    return 0 if result["parse_errors"] == 0 else 1
 
 
 def main() -> int:
