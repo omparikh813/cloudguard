@@ -16,6 +16,7 @@ ENV/
 .pytest_cache/
 .coverage
 htmlcov/
+terraform-examples/
 
 # OS & editor files
 .DS_Store
