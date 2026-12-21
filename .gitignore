@@ -18,6 +18,9 @@ ENV/
 htmlcov/
 terraform-examples/
 
+# Generated scan reports
+reports/
+
 # OS & editor files
 .DS_Store
 .vscode/

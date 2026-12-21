@@ -50,14 +50,14 @@ cloudguard rules [--provider aws|kubernetes] [--format table|json] [--rules-dir 
 Inspects your Terraform and Kubernetes files, folders, or piped command output against the currently active rules. It resolves Terraform variables across files, skips files listed in `.gitignore`, logs syntax errors safely without stopping the run, and reports exact counts of active and ignored issues. It never changes your rule configuration and can export reports in four formats or compare results against an earlier baseline to track fixes.
 
 ```bash
-cloudguard scan <paths... | -> [--format table|json|markdown|sarif] [-o FILE] [--diff-from FILE]
+cloudguard scan <paths... | -> [--format table|json|markdown|sarif] [--no-save] [--diff-from FILE]
 ```
 
 | Modifier | What It Does |
 | :--- | :--- |
 | `paths...` or `-` | One or more files/folders (respects `.gitignore`), or `-` for piped stdin (`helm template`, `kustomize build`, `terraform show -json`) |
-| `--format {table,json,markdown,sarif}` | Output format: `table` *(default)*, `json`, `markdown`, or `sarif` (GitHub Code Scanning) |
-| `-o FILE`, `--output FILE` | Save the report to a file instead of printing to the terminal |
+| `--format {table,json,markdown,sarif}` | Saves report to `reports/<name>_report.<ext>` (`.txt`, `.json`, `.md`, `.sarif`); omit to print a table to the terminal |
+| `--no-save` | Print formatted output directly to the terminal instead of saving a file to `reports/` |
 | `--diff-from FILE` | Compare against an earlier JSON report to show `resolved`, `remaining`, and `new` counts |
 
 ### `cloudguard benchmark`
@@ -83,15 +83,15 @@ cloudguard scan ./infra
 **Use custom rules for a scan, then reset back to defaults:**
 ```bash
 cloudguard rules --extra-rules-dir ./org-rules --severity HIGH
-cloudguard scan ./infra --format markdown -o review.md
+cloudguard scan ./infra --format markdown        # saves to reports/infra_report.md
 cloudguard rules --reset
 ```
 
 **Track your security fixes over time:**
 ```bash
-cloudguard scan ./infra --format json -o baseline.json
+cloudguard scan ./infra --format json            # saves to reports/infra_report.json
 # ...fix the issues in your files...
-cloudguard scan ./infra --diff-from baseline.json
+cloudguard scan ./infra --diff-from reports/infra_report.json
 ```
 
 **Verify scanner accuracy with the built-in benchmark (always uses the 20 default rules):**

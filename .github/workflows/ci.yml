@@ -33,12 +33,13 @@ jobs:
       - name: Run ground-truth benchmark verification
         run: cloudguard benchmark
 
-      - name: Verify JSON, Markdown, SARIF, and baseline diff CLI outputs
+      - name: Verify auto-saved reports, --no-save, and baseline diff outputs
         run: |
-          cloudguard scan benchmarks/vulnerable --format json -o baseline.json
-          cloudguard scan benchmarks/vulnerable --format markdown -o report.md
-          cloudguard scan benchmarks/vulnerable --format sarif -o results.sarif
-          cloudguard scan benchmarks/secure --diff-from baseline.json --format json > diff.json
-          test -s report.md
-          test -s results.sarif
+          cloudguard scan benchmarks/vulnerable --format json
+          cloudguard scan benchmarks/vulnerable --format markdown
+          cloudguard scan benchmarks/vulnerable --format sarif
+          test -s reports/vulnerable_report.json
+          test -s reports/vulnerable_report.md
+          test -s reports/vulnerable_report.sarif
+          cloudguard scan benchmarks/secure --diff-from reports/vulnerable_report.json --format json --no-save > diff.json
           test -s diff.json

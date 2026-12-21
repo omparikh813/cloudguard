@@ -735,7 +735,7 @@ spec:
     assert reasons["K8S-001"] == "Kernel probe requires privileged mode"
 
     # cloudguard scan always exits 0 on completed scans
-    assert cli_main(["scan", str(tmp_path), "--format", "json"]) == 0
+    assert cli_main(["scan", str(tmp_path), "--format", "json", "--no-save"]) == 0
 
 
 # ---------------------------------------------------------------------------
@@ -846,14 +846,14 @@ resource "aws_security_group" "sg1" {
     assert org_report.telemetry.rules_executed == 21
     assert "CORP-001" in {f.rule_id for f in org_report.findings}
 
-    # CLI output checks
+    # CLI output checks (--no-save prints directly to terminal)
     assert cli_main(["rules", "--format", "json"]) == 0
     assert len(json.loads(capsys.readouterr().out)) == 20
 
-    assert cli_main(["scan", str(target), "--format", "markdown"]) == 0
+    assert cli_main(["scan", str(target), "--format", "markdown", "--no-save"]) == 0
     assert "# CloudGuard Security Scan Report" in capsys.readouterr().out
 
-    assert cli_main(["scan", str(target), "--format", "sarif"]) == 0
+    assert cli_main(["scan", str(target), "--format", "sarif", "--no-save"]) == 0
     assert json.loads(capsys.readouterr().out)["version"] == "2.1.0"
 
     # End-to-end CLI --diff-from check
@@ -868,6 +868,7 @@ resource "aws_security_group" "sg1" {
                 str(baseline_file),
                 "--format",
                 "json",
+                "--no-save",
             ]
         )
         == 0
@@ -876,6 +877,61 @@ resource "aws_security_group" "sg1" {
     assert diff_out["diff"]["resolved_count"] == 1
     assert diff_out["diff"]["remaining_count"] == 1
     assert diff_out["diff"]["new_count"] == 0
+
+
+def test_scan_format_auto_saves_to_reports_and_no_save_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    infra_dir = tmp_path / "my_infra"
+    infra_dir.mkdir()
+    sample_file = infra_dir / "main.tf"
+    sample_file.write_text(
+        'resource "aws_s3_bucket" "demo" {\n  bucket = "demo"\n}\n',
+        encoding="utf-8",
+    )
+
+    # 1. Plain `cloudguard scan` (no --format) prints to terminal and does NOT create reports/
+    assert cli_main(["scan", str(sample_file)]) == 0
+    out_plain = capsys.readouterr().out
+    assert "TF-AWS-001" in out_plain
+    assert not (tmp_path / "reports").exists()
+
+    # 2. Specifying --format auto-saves to reports/<target>_report.<ext>
+    assert cli_main(["scan", str(infra_dir), "--format", "json"]) == 0
+    assert "Report saved to reports/my_infra_report.json" in capsys.readouterr().out
+    saved_json = json.loads((tmp_path / "reports" / "my_infra_report.json").read_text(encoding="utf-8"))
+    assert saved_json["telemetry"]["active_findings"]["total"] >= 1
+
+    assert cli_main(["scan", str(sample_file), "--format", "markdown"]) == 0
+    assert "Report saved to reports/main_report.md" in capsys.readouterr().out
+    assert "# CloudGuard Security Scan Report" in (
+        tmp_path / "reports" / "main_report.md"
+    ).read_text(encoding="utf-8")
+
+    assert cli_main(["scan", str(sample_file), "--format", "sarif"]) == 0
+    assert "Report saved to reports/main_report.sarif" in capsys.readouterr().out
+    assert (
+        json.loads((tmp_path / "reports" / "main_report.sarif").read_text(encoding="utf-8"))["version"]
+        == "2.1.0"
+    )
+
+    assert cli_main(["scan", str(sample_file), "--format", "table"]) == 0
+    assert "Report saved to reports/main_report.txt" in capsys.readouterr().out
+    assert "TF-AWS-001" in (tmp_path / "reports" / "main_report.txt").read_text(encoding="utf-8")
+
+    # 3. --no-save prints to stdout without creating a new report file
+    (tmp_path / "reports" / "main_report.json").unlink(missing_ok=True)
+    assert cli_main(["scan", str(sample_file), "--format", "json", "--no-save"]) == 0
+    stdout_json = json.loads(capsys.readouterr().out)
+    assert stdout_json["telemetry"]["files_scanned"] == 1
+    assert not (tmp_path / "reports" / "main_report.json").exists()
+
+    # 4. Removed -o / --output flags are rejected
+    for removed in ("-o", "--output"):
+        with pytest.raises(SystemExit) as exc_info:
+            cli_main(["scan", str(sample_file), "--format", "json", removed, "out.json"])
+        assert exc_info.value.code == 2
 
 
 def test_ground_truth_benchmark_suite_passes(capsys) -> None:
@@ -932,7 +988,7 @@ def test_rules_config_persists_to_scan_isolated_from_benchmark_and_resets(
     assert any(r["id"] == "CORP-001" for r in rules_after_add)
 
     # 2. `cloudguard scan` automatically uses the configured 21 rules
-    assert cli_main(["scan", str(sample_tf), "--format", "json"]) == 0
+    assert cli_main(["scan", str(sample_tf), "--format", "json", "--no-save"]) == 0
     scan_custom = json.loads(capsys.readouterr().out)
     assert scan_custom["telemetry"]["rules_executed"] == 21
     assert "CORP-001" in {f["rule_id"] for f in scan_custom["findings"]}
@@ -942,7 +998,7 @@ def test_rules_config_persists_to_scan_isolated_from_benchmark_and_resets(
     crit_rules = json.loads(capsys.readouterr().out)
     assert all(r["severity"] == "CRITICAL" for r in crit_rules)
 
-    assert cli_main(["scan", str(sample_tf), "--format", "json"]) == 0
+    assert cli_main(["scan", str(sample_tf), "--format", "json", "--no-save"]) == 0
     scan_crit = json.loads(capsys.readouterr().out)
     assert scan_crit["telemetry"]["rules_executed"] == len(crit_rules)
     assert {f["rule_id"] for f in scan_crit["findings"]} == {"TF-AWS-001"}
@@ -958,7 +1014,7 @@ def test_rules_config_persists_to_scan_isolated_from_benchmark_and_resets(
     reset_rules = json.loads(capsys.readouterr().out)
     assert len(reset_rules) == 20
 
-    assert cli_main(["scan", str(sample_tf), "--format", "json"]) == 0
+    assert cli_main(["scan", str(sample_tf), "--format", "json", "--no-save"]) == 0
     scan_default = json.loads(capsys.readouterr().out)
     assert scan_default["telemetry"]["rules_executed"] == 20
     assert "CORP-001" not in {f["rule_id"] for f in scan_default["findings"]}

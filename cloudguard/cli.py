@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -26,6 +27,41 @@ from cloudguard.scanner import (
     save_rules_config,
     scan_paths,
 )
+
+FORMAT_EXTENSIONS: dict[str, str] = {
+    "table": "txt",
+    "json": "json",
+    "markdown": "md",
+    "sarif": "sarif",
+}
+
+
+def _target_report_stem(paths: list[str]) -> str:
+    """Derive a clean filename stem from the scanned file(s)/directory(ies)."""
+    parts: list[str] = []
+    for raw in paths[:3]:
+        if raw == "-":
+            parts.append("stdin")
+            continue
+        p = Path(raw).resolve()
+        if p.is_file():
+            name = p.name
+            if name.lower().endswith(".tf.json"):
+                base = name[:-8]
+            else:
+                base = p.stem
+        else:
+            base = p.name
+        cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", base).strip("_")
+        if cleaned:
+            parts.append(cleaned)
+    return "_".join(parts) if parts else "scan"
+
+
+def _build_report_path(paths: list[str], fmt: str) -> Path:
+    stem = _target_report_stem(paths)
+    ext = FORMAT_EXTENSIONS[fmt]
+    return Path("reports") / f"{stem}_report.{ext}"
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -60,15 +96,16 @@ def _build_parser() -> argparse.ArgumentParser:
     scan_parser.add_argument(
         "--format",
         choices=("table", "json", "markdown", "sarif"),
-        default="table",
-        help="Report output format (default: table).",
+        default=None,
+        help=(
+            "Report output format. When specified, saves to reports/<name>_report.<ext> "
+            "by default (unless --no-save is passed). Omit to print a table to the terminal."
+        ),
     )
     scan_parser.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        default=None,
-        help="Optional output file path. Defaults to stdout.",
+        "--no-save",
+        action="store_true",
+        help="Print formatted output directly to the terminal instead of saving to reports/.",
     )
     scan_parser.add_argument(
         "--diff-from",
@@ -166,29 +203,30 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             report, baseline_data, baseline_path=str(args.diff_from)
         )
 
-    if args.format == "json":
-        rendered = render_json(report)
-        if args.output:
-            args.output.write_text(rendered + "\n", encoding="utf-8")
-        else:
-            print(rendered)
-    elif args.format == "markdown":
+    # Plain `cloudguard scan <paths>` (no --format) prints Rich table directly to terminal.
+    # When --format is explicitly specified, save to reports/<name>_report.<ext> unless --no-save.
+    save_to_file = args.format is not None and not args.no_save
+    fmt = args.format or "table"
+
+    if fmt == "json":
+        rendered = render_json(report) + "\n"
+    elif fmt == "markdown":
         rendered = render_markdown(report)
-        if args.output:
-            args.output.write_text(rendered, encoding="utf-8")
+    elif fmt == "sarif":
+        rendered = render_sarif(report) + "\n"
+    else:
+        rendered = render_table(report) if save_to_file else ""
+
+    if save_to_file:
+        out_path = _build_report_path(args.paths, fmt)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered, encoding="utf-8")
+        print(f"Report saved to {out_path.as_posix()}")
+    else:
+        if fmt == "table":
+            print_table(report)
         else:
             print(rendered, end="")
-    elif args.format == "sarif":
-        rendered = render_sarif(report)
-        if args.output:
-            args.output.write_text(rendered + "\n", encoding="utf-8")
-        else:
-            print(rendered)
-    else:
-        if args.output:
-            args.output.write_text(render_table(report), encoding="utf-8")
-        else:
-            print_table(report)
 
     return 0
 
