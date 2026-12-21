@@ -416,8 +416,77 @@ def _is_restricting_network_policy(rec: ResourceRecord) -> bool:
     return False
 
 
+def _extract_workload_pod_labels(rec: ResourceRecord) -> dict[str, str]:
+    """Return the pod template labels (or Pod metadata labels) for a Kubernetes workload."""
+    attrs = rec.attributes
+    kind = rec.resource_type
+    raw_labels: Any = None
+
+    if kind == "Pod":
+        meta = attrs.get("metadata")
+        if isinstance(meta, dict):
+            raw_labels = meta.get("labels")
+    elif kind == "CronJob":
+        spec = attrs.get("spec")
+        if isinstance(spec, dict):
+            jt = spec.get("jobTemplate")
+            if isinstance(jt, dict) and isinstance(jt.get("spec"), dict):
+                tpl = jt["spec"].get("template")
+                if isinstance(tpl, dict) and isinstance(tpl.get("metadata"), dict):
+                    raw_labels = tpl["metadata"].get("labels")
+    else:
+        spec = attrs.get("spec")
+        if isinstance(spec, dict):
+            tpl = spec.get("template")
+            if isinstance(tpl, dict) and isinstance(tpl.get("metadata"), dict):
+                raw_labels = tpl["metadata"].get("labels")
+
+    if not isinstance(raw_labels, dict):
+        return {}
+    return {str(k): str(v) for k, v in raw_labels.items()}
+
+
+def _pod_selector_matches(pod_selector: Any, pod_labels: dict[str, str]) -> bool:
+    """Evaluate a Kubernetes LabelSelector (matchLabels + matchExpressions) against pod labels."""
+    if not isinstance(pod_selector, dict) or not pod_selector:
+        # Empty podSelector ({}) selects all pods in the namespace.
+        return True
+
+    match_labels = pod_selector.get("matchLabels")
+    if isinstance(match_labels, dict):
+        for key, expected in match_labels.items():
+            if pod_labels.get(str(key)) != str(expected):
+                return False
+
+    match_expressions = pod_selector.get("matchExpressions")
+    if isinstance(match_expressions, list):
+        for expr in match_expressions:
+            if not isinstance(expr, dict):
+                continue
+            key = str(expr.get("key", ""))
+            operator = str(expr.get("operator", ""))
+            values = {str(v) for v in _as_list(expr.get("values"))}
+            present = key in pod_labels
+            actual = pod_labels.get(key)
+
+            if operator == "In":
+                if not present or actual not in values:
+                    return False
+            elif operator == "NotIn":
+                if present and actual in values:
+                    return False
+            elif operator == "Exists":
+                if not present:
+                    return False
+            elif operator == "DoesNotExist":
+                if present:
+                    return False
+
+    return True
+
+
 def check_k8s_network_policy(records: list[ResourceRecord]) -> list[Finding]:
-    """K8S-010: Workload namespace lacks an associated restricting NetworkPolicy."""
+    """K8S-010: Workload lacks an associated restricting NetworkPolicy matching its pod labels."""
     rule = _RULE_MAP["K8S-010"]
     workloads = [
         r
@@ -427,17 +496,38 @@ def check_k8s_network_policy(records: list[ResourceRecord]) -> list[Finding]:
     if not workloads:
         return []
 
-    protected_namespaces: set[str] = set()
+    policies_by_ns: dict[str, list[ResourceRecord]] = {}
     for rec in records:
         if rec.provider == "kubernetes" and rec.resource_type == "NetworkPolicy":
             if _is_restricting_network_policy(rec):
                 ns = rec.namespace or "default"
-                protected_namespaces.add(ns)
+                policies_by_ns.setdefault(ns, []).append(rec)
 
     findings: list[Finding] = []
     for workload in workloads:
         ns = workload.namespace or "default"
-        if ns not in protected_namespaces:
+        ns_policies = policies_by_ns.get(ns, [])
+        pod_labels = _extract_workload_pod_labels(workload)
+
+        covered = any(
+            _pod_selector_matches(
+                (pol.attributes.get("spec") or {}).get("podSelector"),
+                pod_labels,
+            )
+            for pol in ns_policies
+        )
+
+        if not covered:
+            if not ns_policies:
+                detail = (
+                    f"Namespace '{ns}' has no restricting NetworkPolicy "
+                    f"covering workload {workload.resource_id}"
+                )
+            else:
+                detail = (
+                    f"No restricting NetworkPolicy in namespace '{ns}' selects "
+                    f"workload {workload.resource_id} (pod labels: {pod_labels or '{}'})"
+                )
             findings.append(
                 Finding(
                     rule_id=rule.id,
@@ -452,10 +542,7 @@ def check_k8s_network_policy(records: list[ResourceRecord]) -> list[Finding]:
                     file_path=workload.file_path,
                     line=workload.line,
                     remediation=rule.remediation,
-                    details=(
-                        f"Namespace '{ns}' has no restricting NetworkPolicy "
-                        f"covering workload {workload.resource_id}"
-                    ),
+                    details=detail,
                 )
             )
     return findings

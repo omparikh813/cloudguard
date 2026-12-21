@@ -116,7 +116,7 @@ resource "aws_s3_bucket" "site" { bucket = "my-site" }
 
 ## Benchmark Results
 
-Run `cloudguard benchmark` to verify CloudGuard's 20 built-in rules against all 27 sample configuration files in `benchmarks/vulnerable/` and `benchmarks/secure/` (including edge cases targeting dynamic Terraform blocks, cross-module inputs, label-scoped NetworkPolicies, and account-level EBS encryption):
+Run `cloudguard benchmark` to verify CloudGuard's 20 built-in rules against all 27 sample configuration files in `benchmarks/vulnerable/` and `benchmarks/secure/` (including edge cases covering dynamic Terraform blocks, cross-module inputs, label-scoped NetworkPolicies, and account-level EBS encryption):
 
 | Metric | Result |
 | :--- | ---: |
@@ -124,12 +124,12 @@ Run `cloudguard benchmark` to verify CloudGuard's 20 built-in rules against all 
 | Resources evaluated | 86 |
 | Rules covered | 20 / 20 |
 | Parse errors | 0 |
-| True Positives | 90 |
+| True Positives | 93 |
 | False Positives | 1 |
-| False Negatives | 3 |
-| **Precision** | **0.9890** |
-| **Recall** | **0.9677** |
-| **F1 Score** | **0.9783** |
+| False Negatives | 0 |
+| **Precision** | **0.9894** |
+| **Recall** | **1.0000** |
+| **F1 Score** | **0.9947** |
 
 ### Test & Benchmark Sample Sources
 

@@ -888,13 +888,13 @@ def test_ground_truth_benchmark_suite_passes(capsys) -> None:
     assert bench["rules_covered"] == 20
     assert bench["parse_errors"] == 0
     assert bench["expected_count"] == 93
-    assert bench["observed_count"] == 91
-    assert bench["tp"] == 90
+    assert bench["observed_count"] == 94
+    assert bench["tp"] == 93
     assert bench["fp"] == 1
-    assert bench["fn"] == 3
-    assert bench["precision"] == 0.989
-    assert bench["recall"] == 0.9677
-    assert bench["f1"] == 0.9783
+    assert bench["fn"] == 0
+    assert bench["precision"] == 0.9894
+    assert bench["recall"] == 1.0
+    assert bench["f1"] == 0.9947
 
 
 def test_rules_config_persists_to_scan_isolated_from_benchmark_and_resets(
@@ -951,7 +951,7 @@ def test_rules_config_persists_to_scan_isolated_from_benchmark_and_resets(
     assert cli_main(["benchmark", "--format", "json"]) == 0
     bench_pinned = json.loads(capsys.readouterr().out)
     assert bench_pinned["rules_executed"] == 20
-    assert bench_pinned["tp"] == 90
+    assert bench_pinned["tp"] == 93
 
     # 4. Reset rules back to built-in 20 defaults
     assert cli_main(["rules", "--reset", "--format", "json"]) == 0
@@ -968,5 +968,243 @@ def test_rules_config_persists_to_scan_isolated_from_benchmark_and_resets(
         with pytest.raises(SystemExit) as exc_info:
             cli_main(["scan", str(sample_tf), forbidden, "HIGH"])
         assert exc_info.value.code == 2
+
+
+# ---------------------------------------------------------------------------
+# Deeper Analysis: Label-Aware NetworkPolicy, Modules, Dynamic Blocks, IAM Docs, Exact Secret Lines
+# ---------------------------------------------------------------------------
+
+
+def test_label_aware_network_policy_matching(tmp_path: Path) -> None:
+    (tmp_path / "netpol.yaml").write_text(
+        """apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-only-policy
+  namespace: shop
+spec:
+  podSelector:
+    matchLabels:
+      app: api
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tier-backend-policy
+  namespace: shop
+spec:
+  podSelector:
+    matchExpressions:
+      - key: tier
+        operator: In
+        values: ["backend", "db"]
+  policyTypes:
+    - Ingress
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop-api
+  namespace: shop
+spec:
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: api
+          image: ghcr.io/acme/api:1.0.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: "50m", memory: "64Mi"}
+            limits: {cpu: "100m", memory: "128Mi"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop-db
+  namespace: shop
+spec:
+  template:
+    metadata:
+      labels:
+        tier: db
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: db
+          image: postgres:16.2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: "50m", memory: "64Mi"}
+            limits: {cpu: "100m", memory: "128Mi"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: uncovered-worker
+  namespace: shop
+spec:
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: worker
+          image: ghcr.io/acme/worker:1.0.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: "50m", memory: "64Mi"}
+            limits: {cpu: "100m", memory: "128Mi"}
+""",
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    k8s010 = [f for f in report.findings if f.rule_id == "K8S-010"]
+    assert [f.resource_id for f in k8s010] == ["Deployment/shop/uncovered-worker"]
+
+
+def test_terraform_dynamic_blocks_local_modules_and_iam_doc_references(
+    tmp_path: Path,
+) -> None:
+    mod_dir = tmp_path / "modules" / "db_sg"
+    mod_dir.mkdir(parents=True)
+    (mod_dir / "main.tf").write_text(
+        """
+variable "cidrs" {
+  default = ["10.0.0.0/8"]
+}
+
+variable "ports" {
+  default = [443]
+}
+
+resource "aws_security_group" "mod_sg" {
+  name = "mod-sg"
+  dynamic "ingress" {
+    for_each = var.ports
+    iterator = p
+    content {
+      from_port   = p.value
+      to_port     = p.value
+      protocol    = "tcp"
+      cidr_blocks = var.cidrs
+    }
+  }
+}
+""",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "root.tf").write_text(
+        """
+module "open_db" {
+  source = "./modules/db_sg"
+  cidrs  = ["0.0.0.0/0"]
+  ports  = [5432]
+}
+
+data "aws_iam_policy_document" "wild_doc" {
+  statement {
+    effect    = "Allow"
+    actions   = ["*"]
+    resources = ["arn:aws:s3:::demo/*"]
+  }
+}
+
+resource "aws_iam_policy" "linked_wild" {
+  name   = "linked-wild"
+  policy = data.aws_iam_policy_document.wild_doc.json
+}
+
+data "aws_iam_policy_document" "scoped_doc" {
+  statement {
+    effect    = "Allow"
+    actions   = ["s3:GetObject"]
+    resources = ["arn:aws:s3:::demo/file.txt"]
+  }
+}
+
+resource "aws_iam_policy" "linked_scoped" {
+  name   = "linked-scoped"
+  policy = data.aws_iam_policy_document.scoped_doc.json
+}
+""",
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    tf003 = [f for f in report.findings if f.rule_id == "TF-AWS-003"]
+    assert [f.resource_id for f in tf003] == ["aws_security_group.mod_sg"]
+    assert "5432" in tf003[0].details
+
+    tf002 = {f.resource_id for f in report.findings if f.rule_id == "TF-AWS-002"}
+    assert tf002 == {
+        "data.aws_iam_policy_document.wild_doc",
+        "aws_iam_policy.linked_wild",
+    }
+
+
+def test_exact_line_numbers_for_hardcoded_secrets(tmp_path: Path) -> None:
+    (tmp_path / "secrets.tf").write_text(
+        'resource "aws_db_instance" "db" {\n'
+        '  identifier          = "db"\n'
+        '  storage_encrypted   = true\n'
+        '  publicly_accessible = false\n'
+        '  password            = "PlaintextDbPass99!"\n'
+        '}\n'
+        '\n'
+        'resource "aws_instance" "web" {\n'
+        '  ami           = "ami-12345678"\n'
+        '  instance_type = "t3.micro"\n'
+        '  metadata_options {\n'
+        '    http_tokens = "required"\n'
+        '  }\n'
+        '  user_data = <<EOF\n'
+        '#!/bin/bash\n'
+        'export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\n'
+        'EOF\n'
+        '}\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "prod.tfvars").write_text(
+        'region      = "us-west-2"\n'
+        'db_password = "TfvarsSecretValue!"\n',
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    tf009 = {f.resource_id: f.line for f in report.findings if f.rule_id == "TF-AWS-009"}
+    assert tf009 == {
+        "aws_db_instance.db": 5,
+        "aws_instance.web": 16,
+        "tfvars.prod.tfvars": 2,
+    }
+
 
 

@@ -64,6 +64,18 @@ _JSONENCODE_RE = re.compile(
 
 _PURE_VAR_REF_RE = re.compile(r"^\s*(?:\$\{)?\s*(var|local)\.([a-zA-Z0-9_-]+)\s*\}?\s*$")
 _INLINE_VAR_REF_RE = re.compile(r"\$\{\s*(var|local)\.([a-zA-Z0-9_-]+)\s*\}")
+_IAM_DOC_JSON_REF_RE = re.compile(
+    r"^\s*(?:\$\{)?\s*data\.aws_iam_policy_document\.([a-zA-Z0-9_-]+)\.json\s*\}?\s*$"
+)
+_TOSET_RE = re.compile(r"^\s*(?:\$\{)?\s*toset\((.*)\)\s*\}?\s*$", re.DOTALL)
+_TF_MODULE_META_KEYS: frozenset[str] = frozenset(
+    {"source", "version", "count", "for_each", "providers", "depends_on"}
+)
+_SECRET_VALUE_LINE_RES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}"),
+    re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----"),
+    re.compile(r"(?:ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9]{20,})"),
+)
 
 _SUPPRESSION_RE = re.compile(
     r'(?:#|//)\s*guard:ignore=([A-Za-z0-9_,\-\*]+)(?:\s+reason=(?:"([^"]*)"|\'([^\']*)\'|(\S+)))?',
@@ -776,8 +788,45 @@ class _ParsedFileResult:
     var_defaults: dict[str, Any] = field(default_factory=dict)
     tfvars_values: dict[str, Any] = field(default_factory=dict)
     locals_values: dict[str, Any] = field(default_factory=dict)
+    module_calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     module_dir: str = ""
     raw_text: str = ""
+
+
+def _extract_tf_module_calls(
+    parsed: dict[str, Any], module_dir: str
+) -> list[tuple[str, dict[str, Any]]]:
+    """Extract local Terraform module calls as (resolved_target_dir, input_vars) tuples."""
+    if not module_dir or module_dir == "<stdin>":
+        return []
+    raw_modules = parsed.get("module")
+    if not raw_modules:
+        return []
+
+    entries: list[dict[str, Any]] = []
+    if isinstance(raw_modules, list):
+        for item in raw_modules:
+            if isinstance(item, dict):
+                entries.extend(v for v in item.values() if isinstance(v, dict))
+    elif isinstance(raw_modules, dict):
+        entries.extend(v for v in raw_modules.values() if isinstance(v, dict))
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+    base = Path(module_dir)
+    for mod_body in entries:
+        source = mod_body.get("source")
+        if not isinstance(source, str):
+            continue
+        src_clean = source.strip().strip('"').strip("'")
+        if not (src_clean.startswith("./") or src_clean.startswith("../")):
+            continue
+        target_dir = str((base / src_clean).resolve())
+        inputs = {
+            k: v for k, v in mod_body.items() if k not in _TF_MODULE_META_KEYS
+        }
+        if inputs:
+            calls.append((target_dir, inputs))
+    return calls
 
 
 def _parse_file_detailed(file_path: Path, display_path: str) -> _ParsedFileResult:
@@ -808,12 +857,14 @@ def _parse_file_detailed(file_path: Path, display_path: str) -> _ParsedFileResul
         var_defaults, locals_map, aux_records = _extract_tf_symbols(
             parsed, display_path, raw_text, module_dir
         )
+        module_calls = _extract_tf_module_calls(parsed, module_dir)
         return _ParsedFileResult(
             counted=True,
             records=records,
             aux_secret_records=aux_records,
             var_defaults=var_defaults,
             locals_values=locals_map,
+            module_calls=module_calls,
             module_dir=module_dir,
             raw_text=raw_text,
         )
@@ -875,12 +926,14 @@ def _parse_file_detailed(file_path: Path, display_path: str) -> _ParsedFileResul
         var_defaults, locals_map, aux_records = _extract_tf_symbols(
             parsed, display_path, raw_text, module_dir
         )
+        module_calls = _extract_tf_module_calls(parsed, module_dir)
         return _ParsedFileResult(
             counted=True,
             records=records,
             aux_secret_records=aux_records,
             var_defaults=var_defaults,
             locals_values=locals_map,
+            module_calls=module_calls,
             module_dir=module_dir,
             raw_text=raw_text,
         )
@@ -1038,13 +1091,10 @@ def _resolve_tf_value(value: Any, variables: dict[str, Any], locals_map: dict[st
     return value
 
 
-def _apply_terraform_resolution(
-    records: list[ResourceRecord],
+def _resolve_locals_map(
     module_vars: dict[str, dict[str, Any]],
     module_locals: dict[str, dict[str, Any]],
-) -> None:
-    """Resolve var.* and local.* across Terraform files per module directory."""
-    # First resolve locals that reference vars or other locals (2 passes)
+) -> dict[str, dict[str, Any]]:
     resolved_locals: dict[str, dict[str, Any]] = {}
     for mod_dir, lmap in module_locals.items():
         vmap = module_vars.get(mod_dir, {})
@@ -1052,6 +1102,151 @@ def _apply_terraform_resolution(
         for _ in range(2):
             cur = {k: _resolve_tf_value(v, vmap, cur) for k, v in cur.items()}
         resolved_locals[mod_dir] = cur
+    return resolved_locals
+
+
+def _propagate_module_inputs(
+    module_calls: list[tuple[str, str, dict[str, Any]]],
+    module_vars: dict[str, dict[str, Any]],
+    module_locals: dict[str, dict[str, Any]],
+) -> None:
+    """Propagate local module { source = './...' } input arguments into target module vars."""
+    if not module_calls:
+        return
+    # Up to 2 passes to support nested local modules (root -> child -> grandchild)
+    for _ in range(2):
+        resolved_locals = _resolve_locals_map(module_vars, module_locals)
+        for caller_dir, target_dir, raw_inputs in module_calls:
+            caller_vars = module_vars.get(caller_dir, {})
+            caller_locals = resolved_locals.get(caller_dir, {})
+            resolved_inputs = _resolve_tf_value(raw_inputs, caller_vars, caller_locals)
+            if isinstance(resolved_inputs, dict):
+                module_vars.setdefault(target_dir, {}).update(resolved_inputs)
+
+
+def _substitute_dynamic_iterator(
+    obj: Any, iterator: str, iter_key: Any, iter_val: Any
+) -> Any:
+    """Substitute `${<iterator>.value}`, `${<iterator>.key}`, and `${<iterator>.value.<attr>}`."""
+    if isinstance(obj, dict):
+        return {
+            k: _substitute_dynamic_iterator(v, iterator, iter_key, iter_val)
+            for k, v in obj.items()
+        }
+    if isinstance(obj, list):
+        return [
+            _substitute_dynamic_iterator(item, iterator, iter_key, iter_val)
+            for item in obj
+        ]
+    if not isinstance(obj, str):
+        return obj
+
+    pure_re = re.compile(
+        rf"^\s*(?:\$\{{)?\s*{re.escape(iterator)}\.(key|value)(?:\.([a-zA-Z0-9_-]+))?\s*\}}?\s*$"
+    )
+    m = pure_re.match(obj)
+    if m:
+        kind, attr = m.group(1), m.group(2)
+        base = iter_key if kind == "key" else iter_val
+        if attr is not None:
+            if isinstance(base, dict) and attr in base:
+                return copy.deepcopy(base[attr])
+            return obj
+        return copy.deepcopy(base)
+
+    inline_re = re.compile(
+        rf"\$\{{\s*{re.escape(iterator)}\.(key|value)(?:\.([a-zA-Z0-9_-]+))?\s*\}}"
+    )
+
+    def _sub(match: re.Match[str]) -> str:
+        kind, attr = match.group(1), match.group(2)
+        base = iter_key if kind == "key" else iter_val
+        if attr is not None:
+            if isinstance(base, dict) and attr in base:
+                return str(base[attr])
+            return match.group(0)
+        return str(base)
+
+    if "${" in obj:
+        return inline_re.sub(_sub, obj)
+    return obj
+
+
+def _parse_for_each_iterable(raw_for_each: Any) -> list[tuple[Any, Any]]:
+    val = raw_for_each
+    if isinstance(val, str):
+        m = _TOSET_RE.match(val)
+        if m:
+            try:
+                val = _loads_hcl2(f"_ = {m.group(1).strip()}").get("_")
+            except Exception:
+                val = raw_for_each
+    if isinstance(val, list):
+        return [(item, item) for item in val]
+    if isinstance(val, dict):
+        return list(val.items())
+    return [(None, None)]
+
+
+def _expand_dynamic_blocks(attrs: dict[str, Any]) -> dict[str, Any]:
+    """Expand HCL2 `dynamic "<label>"` blocks into standard nested block lists."""
+    raw_dynamic = attrs.get("dynamic")
+    if not raw_dynamic:
+        return attrs
+
+    dyn_entries: list[tuple[str, dict[str, Any]]] = []
+    if isinstance(raw_dynamic, list):
+        for entry in raw_dynamic:
+            if isinstance(entry, dict):
+                for label, body in entry.items():
+                    if isinstance(body, dict):
+                        dyn_entries.append((str(label), body))
+    elif isinstance(raw_dynamic, dict):
+        for label, body in raw_dynamic.items():
+            if isinstance(body, dict):
+                dyn_entries.append((str(label), body))
+
+    if not dyn_entries:
+        return attrs
+
+    updated = dict(attrs)
+    for label, dyn_body in dyn_entries:
+        iterator = str(dyn_body.get("iterator") or label)
+        raw_content = dyn_body.get("content")
+        if isinstance(raw_content, dict):
+            content_blocks = [raw_content]
+        elif isinstance(raw_content, list):
+            content_blocks = [c for c in raw_content if isinstance(c, dict)]
+        else:
+            continue
+
+        pairs = _parse_for_each_iterable(dyn_body.get("for_each"))
+        expanded: list[dict[str, Any]] = []
+        for iter_key, iter_val in pairs:
+            for cblock in content_blocks:
+                expanded.append(
+                    _substitute_dynamic_iterator(cblock, iterator, iter_key, iter_val)
+                )
+
+        if expanded:
+            existing = updated.get(label)
+            if existing is None:
+                updated[label] = expanded
+            elif isinstance(existing, list):
+                updated[label] = existing + expanded
+            else:
+                updated[label] = [existing] + expanded
+
+    return updated
+
+
+def _apply_terraform_resolution(
+    records: list[ResourceRecord],
+    module_vars: dict[str, dict[str, Any]],
+    module_locals: dict[str, dict[str, Any]],
+) -> None:
+    """Resolve var.* / local.* across Terraform files and expand dynamic blocks."""
+    resolved_locals = _resolve_locals_map(module_vars, module_locals)
 
     for rec in records:
         if rec.provider != "aws" or rec.resource_type == "terraform_tfvars":
@@ -1060,10 +1255,66 @@ def _apply_terraform_resolution(
         lmap = resolved_locals.get(rec.module_dir, {})
         if vmap or lmap:
             rec.attributes = _resolve_tf_value(rec.attributes, vmap, lmap)
+        if isinstance(rec.attributes, dict) and "dynamic" in rec.attributes:
+            rec.attributes = _expand_dynamic_blocks(rec.attributes)
+
+
+def _iam_doc_record_to_policy_dict(doc_rec: ResourceRecord) -> dict[str, Any]:
+    """Convert a data.aws_iam_policy_document record into a standard IAM policy dict."""
+    raw_stmts = doc_rec.attributes.get("statement") or []
+    if isinstance(raw_stmts, dict):
+        raw_stmts = [raw_stmts]
+    statements: list[dict[str, Any]] = []
+    for stmt in raw_stmts:
+        if not isinstance(stmt, dict):
+            continue
+        statements.append(
+            {
+                "Effect": str(stmt.get("effect") or "Allow"),
+                "Action": _normalize_str_list(stmt.get("actions")),
+                "Resource": _normalize_str_list(stmt.get("resources")),
+                "Principal": stmt.get("principals"),
+            }
+        )
+    return {"Version": "2012-10-17", "Statement": statements}
 
 
 def _enrich_terraform_records(records: list[ResourceRecord]) -> None:
-    """Attach cross-resource enrichment fields (e.g., S3 server-side encryption status)."""
+    """Attach cross-resource enrichments: S3 SSE status and data.aws_iam_policy_document links."""
+    # 1. Resolve `policy = data.aws_iam_policy_document.<name>.json` on IAM resources
+    iam_docs_by_mod_name: dict[tuple[str, str], ResourceRecord] = {}
+    iam_docs_by_name: dict[str, ResourceRecord] = {}
+    for rec in records:
+        if rec.resource_type == "data.aws_iam_policy_document":
+            iam_docs_by_mod_name[(rec.module_dir, rec.name)] = rec
+            iam_docs_by_name.setdefault(rec.name, rec)
+
+    if iam_docs_by_name:
+        iam_types = {
+            "aws_iam_policy",
+            "aws_iam_role",
+            "aws_iam_role_policy",
+            "aws_iam_user_policy",
+            "aws_iam_group_policy",
+        }
+        for rec in records:
+            if rec.resource_type not in iam_types:
+                continue
+            for field_name in ("policy", "assume_role_policy"):
+                raw_val = rec.attributes.get(field_name)
+                if not isinstance(raw_val, str):
+                    continue
+                match = _IAM_DOC_JSON_REF_RE.match(raw_val)
+                if not match:
+                    continue
+                doc_name = match.group(1)
+                target_doc = iam_docs_by_mod_name.get(
+                    (rec.module_dir, doc_name)
+                ) or iam_docs_by_name.get(doc_name)
+                if target_doc is not None:
+                    rec.attributes[field_name] = _iam_doc_record_to_policy_dict(target_doc)
+
+    # 2. Link S3 server-side encryption configurations across resources/files
     buckets = [r for r in records if r.resource_type == "aws_s3_bucket"]
     if not buckets:
         return
@@ -1525,10 +1776,75 @@ def _extract_secret_candidates(record: ResourceRecord) -> list[dict[str, Any]]:
     return candidates
 
 
+def _find_block_end_index(lines: list[str], start_idx: int) -> int:
+    """Estimate the 0-indexed exclusive end line of an HCL/JSON block starting at start_idx."""
+    depth = 0
+    seen_open = False
+    for idx in range(start_idx, len(lines)):
+        line = lines[idx]
+        # Ignore full-line comments
+        stripped = line.strip()
+        if stripped.startswith("#") or stripped.startswith("//"):
+            continue
+        for ch in line:
+            if ch == "{":
+                depth += 1
+                seen_open = True
+            elif ch == "}":
+                depth -= 1
+                if seen_open and depth <= 0:
+                    return idx + 1
+    return len(lines)
+
+
+def _find_exact_secret_line(
+    rec: ResourceRecord,
+    matched_cands: list[dict[str, Any]],
+    file_lines: list[str] | None,
+) -> int:
+    """Locate the exact 1-indexed line number of the first matched secret literal."""
+    if not file_lines or not matched_cands:
+        return rec.line
+
+    start_idx = max(0, rec.line - 1)
+    if rec.resource_type == "terraform_tfvars":
+        end_idx = len(file_lines)
+    else:
+        end_idx = _find_block_end_index(file_lines, start_idx)
+
+    # 1. Exact value-pattern match (handles multiline heredocs like user_data)
+    for cand in matched_cands:
+        val = str(cand.get("value", ""))
+        for pat in _SECRET_VALUE_LINE_RES:
+            m = pat.search(val)
+            if m:
+                token = m.group(0)
+                for idx in range(start_idx, end_idx):
+                    if token in file_lines[idx]:
+                        return idx + 1
+
+    # 2. Exact single-line secret literal or key assignment match
+    for cand in matched_cands:
+        val = str(cand.get("value", ""))
+        key = str(cand.get("key", ""))
+        if val and "\n" not in val:
+            for idx in range(start_idx, end_idx):
+                if val in file_lines[idx]:
+                    return idx + 1
+        if key:
+            key_re = re.compile(rf'(?:^|[\s"{{]){re.escape(key)}["]?\s*[:=]')
+            for idx in range(start_idx, end_idx):
+                if key_re.search(file_lines[idx]):
+                    return idx + 1
+
+    return rec.line
+
+
 def _evaluate_yaml_rule(
     rule: dict[str, Any],
     records: list[ResourceRecord],
     aux_secret_records: list[ResourceRecord] | None = None,
+    file_lines_map: dict[str, list[str]] | None = None,
 ) -> list[tuple[Finding, int]]:
     """Evaluate a declarative YAML rule, returning (Finding, parent_record_line) tuples."""
     target_types = set(rule.get("resource_types", []))
@@ -1707,11 +2023,18 @@ def _evaluate_yaml_rule(
 
         elif target_mode == "secret_literals":
             matched_keys: list[str] = []
+            matched_cands: list[dict[str, Any]] = []
             for cand in _extract_secret_candidates(rec):
                 if evaluate_condition(condition, cand):
                     matched_keys.append(cand["key_path"] or cand["key"])
+                    matched_cands.append(cand)
             if matched_keys:
                 unique_keys = list(dict.fromkeys(matched_keys))
+                secret_line = _find_exact_secret_line(
+                    rec,
+                    matched_cands,
+                    file_lines_map.get(rec.file_path) if file_lines_map else None,
+                )
                 results.append(
                     (
                         Finding(
@@ -1725,7 +2048,7 @@ def _evaluate_yaml_rule(
                             resource_name=rec.name,
                             resource_id=rec.resource_id,
                             file_path=rec.file_path,
-                            line=rec.line,
+                            line=secret_line,
                             remediation=rule.get("remediation", ""),
                             details=f"Hardcoded secret literal in attribute(s): {', '.join(unique_keys)}",
                         ),
@@ -1791,6 +2114,7 @@ def scan_paths(
     module_var_defaults: dict[str, dict[str, Any]] = {}
     module_tfvars: dict[str, dict[str, Any]] = {}
     module_locals: dict[str, dict[str, Any]] = {}
+    module_calls: list[tuple[str, str, dict[str, Any]]] = []
 
     file_suppressions: dict[str, tuple[list[str], dict[int, list[tuple[set[str], str]]]]] = {}
 
@@ -1807,6 +2131,9 @@ def scan_paths(
             module_tfvars.setdefault(res.module_dir, {}).update(res.tfvars_values)
         if res.locals_values:
             module_locals.setdefault(res.module_dir, {}).update(res.locals_values)
+        if res.module_calls:
+            for target_dir, inputs in res.module_calls:
+                module_calls.append((res.module_dir, target_dir, inputs))
         if res.raw_text:
             file_suppressions[disp] = _parse_file_suppressions(res.raw_text)
 
@@ -1826,7 +2153,10 @@ def scan_paths(
         merged.update(module_tfvars.get(mod_dir, {}))
         merged_module_vars[mod_dir] = merged
 
-    # Resolve cross-file var.* / local.* and attach cross-resource S3 SSE flags
+    # Propagate local module { source = "./..." } inputs into child module variables
+    _propagate_module_inputs(module_calls, merged_module_vars, module_locals)
+
+    # Resolve cross-file var.* / local.*, expand dynamic blocks, and enrich cross-resource links
     _apply_terraform_resolution(records, merged_module_vars, module_locals)
     _enrich_terraform_records(records)
 
@@ -1854,9 +2184,13 @@ def scan_paths(
         and SEVERITY_ORDER.get(r.severity.upper(), 0) >= min_rank
     ]
 
+    file_lines_map = {disp: lines for disp, (lines, _) in file_suppressions.items()}
+
     raw_findings: list[tuple[Finding, int]] = []
     for y_rule in active_yaml_rules:
-        raw_findings.extend(_evaluate_yaml_rule(y_rule, records, aux_secret_records))
+        raw_findings.extend(
+            _evaluate_yaml_rule(y_rule, records, aux_secret_records, file_lines_map)
+        )
     for p_rule in active_python_rules:
         for finding in p_rule.fn(records):
             raw_findings.append((finding, finding.line))
