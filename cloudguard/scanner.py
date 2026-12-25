@@ -1316,38 +1316,59 @@ def _enrich_terraform_records(records: list[ResourceRecord]) -> None:
 
     # 2. Link S3 server-side encryption configurations across resources/files
     buckets = [r for r in records if r.resource_type == "aws_s3_bucket"]
-    if not buckets:
-        return
+    if buckets:
+        sse_resources = [
+            r
+            for r in records
+            if r.resource_type == "aws_s3_bucket_server_side_encryption_configuration"
+        ]
+        bucket_by_name: dict[str, ResourceRecord] = {b.name: b for b in buckets}
+        bucket_by_literal: dict[str, ResourceRecord] = {}
+        for b in buckets:
+            lit = b.attributes.get("bucket")
+            if isinstance(lit, str) and lit:
+                bucket_by_literal[lit] = b
 
-    sse_resources = [
-        r
-        for r in records
-        if r.resource_type == "aws_s3_bucket_server_side_encryption_configuration"
-    ]
-    bucket_by_name: dict[str, ResourceRecord] = {b.name: b for b in buckets}
-    bucket_by_literal: dict[str, ResourceRecord] = {}
-    for b in buckets:
-        lit = b.attributes.get("bucket")
-        if isinstance(lit, str) and lit:
-            bucket_by_literal[lit] = b
+        encrypted_bucket_ids: set[str] = set()
+        for sse in sse_resources:
+            ref_name, literal = _extract_s3_bucket_ref(sse.attributes.get("bucket"))
+            target = None
+            if ref_name and ref_name in bucket_by_name:
+                target = bucket_by_name[ref_name]
+            elif literal and literal in bucket_by_literal:
+                target = bucket_by_literal[literal]
+            if target is not None:
+                if sse.attributes.get("rule"):
+                    encrypted_bucket_ids.add(target.resource_id)
 
-    encrypted_bucket_ids: set[str] = set()
-    for sse in sse_resources:
-        ref_name, literal = _extract_s3_bucket_ref(sse.attributes.get("bucket"))
-        target = None
-        if ref_name and ref_name in bucket_by_name:
-            target = bucket_by_name[ref_name]
-        elif literal and literal in bucket_by_literal:
-            target = bucket_by_literal[literal]
-        if target is not None:
-            # Verify rule block exists
-            if sse.attributes.get("rule"):
-                encrypted_bucket_ids.add(target.resource_id)
+        for bucket in buckets:
+            inline_sse = bucket.attributes.get("server_side_encryption_configuration")
+            has_sse = bool(inline_sse) or (bucket.resource_id in encrypted_bucket_ids)
+            bucket.attributes["_has_server_side_encryption"] = has_sse
 
-    for bucket in buckets:
-        inline_sse = bucket.attributes.get("server_side_encryption_configuration")
-        has_sse = bool(inline_sse) or (bucket.resource_id in encrypted_bucket_ids)
-        bucket.attributes["_has_server_side_encryption"] = has_sse
+    # 3. Inspect EC2 root_block_device and ebs_block_device encryption across all blocks
+    for rec in records:
+        if rec.resource_type != "aws_instance":
+            continue
+        has_unencrypted = False
+        for blk_key in ("root_block_device", "ebs_block_device"):
+            raw_blocks = rec.attributes.get(blk_key)
+            if raw_blocks is None:
+                continue
+            blocks = raw_blocks if isinstance(raw_blocks, list) else [raw_blocks]
+            for blk in blocks:
+                if not isinstance(blk, dict):
+                    continue
+                enc = blk.get("encrypted")
+                is_enc = enc is True or (
+                    isinstance(enc, str) and enc.strip().lower() == "true"
+                )
+                if not is_enc:
+                    has_unencrypted = True
+                    break
+            if has_unencrypted:
+                break
+        rec.attributes["_has_unencrypted_block_device"] = has_unencrypted
 
 
 # ---------------------------------------------------------------------------
@@ -1561,6 +1582,17 @@ def evaluate_condition(cond: dict[str, Any], ctx: dict[str, Any]) -> bool:
         expected = bool(cond["is_true"])
         is_t = found and value is True
         if is_t != expected:
+            return False
+
+    if "lte" in cond:
+        if not found or isinstance(value, bool):
+            return False
+        try:
+            num_val = float(value)
+            limit = float(cond["lte"])
+        except (TypeError, ValueError):
+            return False
+        if num_val > limit:
             return False
 
     return True

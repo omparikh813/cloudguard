@@ -1,6 +1,6 @@
 """Ground-truth benchmark harness computing commit-stamped TP, FP, FN, Precision, Recall, and F1.
 
-Always evaluates the 20 built-in default CloudGuard rules so benchmark metrics remain
+Always evaluates the 28 built-in default CloudGuard rules so benchmark metrics remain
 deterministic and unaffected by custom `cloudguard rules` settings.
 """
 
@@ -34,7 +34,7 @@ def _git_commit_sha(repo_root: Path) -> str:
 
 
 def run_benchmark(benchmarks_dir: Path | None = None) -> dict[str, Any]:
-    """Run CloudGuard's 20 default rules against vulnerable/ and secure/ fixtures."""
+    """Run CloudGuard's 28 default rules against vulnerable/ and secure/ fixtures."""
     bdir = (benchmarks_dir or Path(__file__).resolve().parent).resolve()
     manifest_path = bdir / "expected_findings.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -113,7 +113,7 @@ def run_benchmark(benchmarks_dir: Path | None = None) -> dict[str, Any]:
 
     return {
         "commit": _git_commit_sha(bdir.parent),
-        "rule_set": "built-in-default-20",
+        "rule_set": "built-in-default-28",
         "files_scanned": files_scanned,
         "resources_evaluated": resources_evaluated,
         "rules_executed": rules_executed,
@@ -162,7 +162,7 @@ def run_cli(
                 f"Precision: [bold]{result['precision']:.4f}[/bold]  |  "
                 f"Recall: [bold]{result['recall']:.4f}[/bold]  |  "
                 f"F1: [bold]{result['f1']:.4f}[/bold]",
-                title="CloudGuard Ground-Truth Benchmark (20 Built-in Rules)",
+                title="CloudGuard Ground-Truth Benchmark (28 Built-in Rules)",
                 expand=False,
             )
         )

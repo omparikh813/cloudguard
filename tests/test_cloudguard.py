@@ -1,4 +1,4 @@
-"""Unit tests for CloudGuard: parsing, cross-file TF resolution, all 20 rules, suppressions, formats, and CLI."""
+"""Unit tests for CloudGuard: parsing, cross-file TF resolution, all 28 rules, suppressions, formats, and CLI."""
 
 from __future__ import annotations
 
@@ -25,23 +25,31 @@ def _isolated_rules_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
 
 
 # ---------------------------------------------------------------------------
-# Rule Catalog Completeness (20 Rules)
+# Rule Catalog Completeness (28 Rules)
 # ---------------------------------------------------------------------------
 
 
-def test_full_20_rule_catalog_loaded() -> None:
+def test_full_28_rule_catalog_loaded() -> None:
     rules = list_all_rules()
-    expected_ids = {f"TF-AWS-00{i}" for i in range(1, 10)} | {
+    expected_ids = {f"TF-AWS-{i:03d}" for i in range(1, 18)} | {
         f"K8S-{i:03d}" for i in range(1, 12)
     }
-    assert len(rules) == 20
+    assert len(rules) == 28
     assert {r["id"] for r in rules} == expected_ids
 
     by_id = {r["id"]: r for r in rules}
-    assert by_id["TF-AWS-001"]["engine"] == "python"
-    assert by_id["TF-AWS-003"]["engine"] == "python"
-    assert by_id["K8S-010"]["engine"] == "python"
-    assert sum(1 for r in rules if r["engine"] == "yaml") == 17
+    for py_id in (
+        "TF-AWS-001",
+        "TF-AWS-003",
+        "TF-AWS-011",
+        "TF-AWS-012",
+        "TF-AWS-013",
+        "TF-AWS-016",
+        "TF-AWS-017",
+        "K8S-010",
+    ):
+        assert by_id[py_id]["engine"] == "python"
+    assert sum(1 for r in rules if r["engine"] == "yaml") == 20
 
 
 # ---------------------------------------------------------------------------
@@ -671,7 +679,7 @@ spec:
 def test_inline_guard_ignore_suppressions(tmp_path: Path) -> None:
     (tmp_path / "suppressed.tf").write_text(
         """
-# guard:ignore=TF-AWS-001,TF-AWS-005 reason="Public static assets CDN bucket"
+# guard:ignore=TF-AWS-001,TF-AWS-005,TF-AWS-017 reason="Public static assets CDN bucket"
 resource "aws_s3_bucket" "public_assets" {
   bucket = "public-assets"
   acl    = "public-read"
@@ -724,10 +732,11 @@ spec:
     report = scan_paths([tmp_path])
     assert [f.rule_id for f in report.findings] == ["TF-AWS-004"]
     assert report.telemetry.active_findings["total"] == 1
-    assert report.telemetry.suppressed_findings == 3
+    assert report.telemetry.suppressed_findings == 4
     assert {f.rule_id for f in report.suppressed_findings} == {
         "TF-AWS-001",
         "TF-AWS-005",
+        "TF-AWS-017",
         "K8S-001",
     }
     reasons = {f.rule_id: f.suppression_reason for f in report.suppressed_findings}
@@ -767,8 +776,8 @@ resource "aws_security_group" "sg1" {
     )
 
     report = scan_paths([tmp_path])
-    assert report.telemetry.rules_executed == 20
-    assert report.telemetry.active_findings["total"] == 2
+    assert report.telemetry.rules_executed == 28
+    assert report.telemetry.active_findings["total"] == 3
     assert report.telemetry.suppressed_findings == 1
 
     # Table & JSON
@@ -789,7 +798,7 @@ resource "aws_security_group" "sg1" {
     assert sarif["$schema"].endswith("sarif-2.1.0.json")
     run = sarif["runs"][0]
     assert run["tool"]["driver"]["name"] == "CloudGuard"
-    assert len(run["results"]) == 3  # 2 active + 1 suppressed
+    assert len(run["results"]) == 4  # 3 active + 1 suppressed
     sup_results = [r for r in run["results"] if "suppressions" in r]
     assert len(sup_results) == 1
     assert sup_results[0]["ruleId"] == "TF-AWS-005"
@@ -819,7 +828,7 @@ resource "aws_security_group" "sg1" {
     after = scan_paths([tmp_path])
     diff = compute_baseline_diff(after, baseline_json, "baseline.json")
     assert diff.resolved_count == 1
-    assert diff.remaining_count == 1
+    assert diff.remaining_count == 2
     assert diff.new_count == 0
 
     # Extra custom organization rule layering
@@ -843,12 +852,12 @@ resource "aws_security_group" "sg1" {
         encoding="utf-8",
     )
     org_report = scan_paths([target], extra_rules_dirs=[org_rules])
-    assert org_report.telemetry.rules_executed == 21
+    assert org_report.telemetry.rules_executed == 29
     assert "CORP-001" in {f.rule_id for f in org_report.findings}
 
     # CLI output checks (--no-save prints directly to terminal)
     assert cli_main(["rules", "--format", "json"]) == 0
-    assert len(json.loads(capsys.readouterr().out)) == 20
+    assert len(json.loads(capsys.readouterr().out)) == 28
 
     assert cli_main(["scan", str(target), "--format", "markdown", "--no-save"]) == 0
     assert "# CloudGuard Security Scan Report" in capsys.readouterr().out
@@ -875,7 +884,7 @@ resource "aws_security_group" "sg1" {
     )
     diff_out = json.loads(capsys.readouterr().out)
     assert diff_out["diff"]["resolved_count"] == 1
-    assert diff_out["diff"]["remaining_count"] == 1
+    assert diff_out["diff"]["remaining_count"] == 2
     assert diff_out["diff"]["new_count"] == 0
 
 
@@ -937,20 +946,20 @@ def test_scan_format_auto_saves_to_reports_and_no_save_override(
 def test_ground_truth_benchmark_suite_passes(capsys) -> None:
     assert cli_main(["benchmark", "--format", "json"]) == 0
     bench = json.loads(capsys.readouterr().out)
-    assert bench["rule_set"] == "built-in-default-20"
-    assert bench["files_scanned"] == 27
-    assert bench["resources_evaluated"] == 86
-    assert bench["rules_executed"] == 20
-    assert bench["rules_covered"] == 20
+    assert bench["rule_set"] == "built-in-default-28"
+    assert bench["files_scanned"] == 29
+    assert bench["resources_evaluated"] == 130
+    assert bench["rules_executed"] == 28
+    assert bench["rules_covered"] == 28
     assert bench["parse_errors"] == 0
-    assert bench["expected_count"] == 93
-    assert bench["observed_count"] == 94
-    assert bench["tp"] == 93
+    assert bench["expected_count"] == 117
+    assert bench["observed_count"] == 118
+    assert bench["tp"] == 117
     assert bench["fp"] == 1
     assert bench["fn"] == 0
-    assert bench["precision"] == 0.9894
+    assert bench["precision"] == 0.9915
     assert bench["recall"] == 1.0
-    assert bench["f1"] == 0.9947
+    assert bench["f1"] == 0.9957
 
 
 def test_rules_config_persists_to_scan_isolated_from_benchmark_and_resets(
@@ -984,13 +993,13 @@ def test_rules_config_persists_to_scan_isolated_from_benchmark_and_resets(
     # 1. Configure extra rules via `cloudguard rules`
     assert cli_main(["rules", "--extra-rules-dir", str(org_rules), "--format", "json"]) == 0
     rules_after_add = json.loads(capsys.readouterr().out)
-    assert len(rules_after_add) == 21
+    assert len(rules_after_add) == 29
     assert any(r["id"] == "CORP-001" for r in rules_after_add)
 
-    # 2. `cloudguard scan` automatically uses the configured 21 rules
+    # 2. `cloudguard scan` automatically uses the configured 29 rules
     assert cli_main(["scan", str(sample_tf), "--format", "json", "--no-save"]) == 0
     scan_custom = json.loads(capsys.readouterr().out)
-    assert scan_custom["telemetry"]["rules_executed"] == 21
+    assert scan_custom["telemetry"]["rules_executed"] == 29
     assert "CORP-001" in {f["rule_id"] for f in scan_custom["findings"]}
 
     # 3. Restrict active severity to CRITICAL via `cloudguard rules --severity`
@@ -1003,20 +1012,20 @@ def test_rules_config_persists_to_scan_isolated_from_benchmark_and_resets(
     assert scan_crit["telemetry"]["rules_executed"] == len(crit_rules)
     assert {f["rule_id"] for f in scan_crit["findings"]} == {"TF-AWS-001"}
 
-    # Benchmark stays pinned to all 20 built-in default rules regardless of `cloudguard rules`
+    # Benchmark stays pinned to all 28 built-in default rules regardless of `cloudguard rules`
     assert cli_main(["benchmark", "--format", "json"]) == 0
     bench_pinned = json.loads(capsys.readouterr().out)
-    assert bench_pinned["rules_executed"] == 20
-    assert bench_pinned["tp"] == 93
+    assert bench_pinned["rules_executed"] == 28
+    assert bench_pinned["tp"] == 117
 
-    # 4. Reset rules back to built-in 20 defaults
+    # 4. Reset rules back to built-in 28 defaults
     assert cli_main(["rules", "--reset", "--format", "json"]) == 0
     reset_rules = json.loads(capsys.readouterr().out)
-    assert len(reset_rules) == 20
+    assert len(reset_rules) == 28
 
     assert cli_main(["scan", str(sample_tf), "--format", "json", "--no-save"]) == 0
     scan_default = json.loads(capsys.readouterr().out)
-    assert scan_default["telemetry"]["rules_executed"] == 20
+    assert scan_default["telemetry"]["rules_executed"] == 28
     assert "CORP-001" not in {f["rule_id"] for f in scan_default["findings"]}
 
     # 5. Removed scan flags must be rejected by argparse (SystemExit 2)
@@ -1261,6 +1270,396 @@ def test_exact_line_numbers_for_hardcoded_secrets(tmp_path: Path) -> None:
         "aws_instance.web": 16,
         "tfvars.prod.tfvars": 2,
     }
+
+
+# ---------------------------------------------------------------------------
+# AWS Detection Gap Rules (TF-AWS-004 EC2, TF-AWS-010 through TF-AWS-017)
+# ---------------------------------------------------------------------------
+
+
+def test_tf_aws_004_ec2_block_device_encryption(tmp_path: Path) -> None:
+    (tmp_path / "ec2_vol.tf").write_text(
+        """
+resource "aws_instance" "unencrypted_root" {
+  ami           = "ami-12345678"
+  instance_type = "t3.micro"
+  metadata_options { http_tokens = "required" }
+  root_block_device {
+    encrypted = false
+  }
+}
+
+resource "aws_instance" "unencrypted_second_ebs" {
+  ami           = "ami-12345678"
+  instance_type = "t3.micro"
+  metadata_options { http_tokens = "required" }
+  ebs_block_device {
+    device_name = "/dev/sdf"
+    encrypted   = true
+  }
+  ebs_block_device {
+    device_name = "/dev/sdg"
+    encrypted   = false
+  }
+}
+
+resource "aws_instance" "encrypted_all" {
+  ami           = "ami-12345678"
+  instance_type = "t3.micro"
+  metadata_options { http_tokens = "required" }
+  root_block_device {
+    encrypted = true
+  }
+  ebs_block_device {
+    device_name = "/dev/sdf"
+    encrypted   = true
+  }
+}
+""",
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    tf004 = {f.resource_id for f in report.findings if f.rule_id == "TF-AWS-004"}
+    assert tf004 == {
+        "aws_instance.unencrypted_root",
+        "aws_instance.unencrypted_second_ebs",
+    }
+
+
+def test_tf_aws_010_api_gateway_method_auth(tmp_path: Path) -> None:
+    (tmp_path / "apigw.tf").write_text(
+        """
+resource "aws_api_gateway_method" "open_any" {
+  rest_api_id   = "api-1"
+  resource_id   = "res-1"
+  http_method   = "ANY"
+  authorization = "NONE"
+}
+
+resource "aws_api_gateway_method" "iam_get" {
+  rest_api_id   = "api-1"
+  resource_id   = "res-1"
+  http_method   = "GET"
+  authorization = "AWS_IAM"
+}
+
+resource "aws_api_gateway_method" "cors_options" {
+  rest_api_id   = "api-1"
+  resource_id   = "res-1"
+  http_method   = "OPTIONS"
+  authorization = "NONE"
+}
+""",
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    tf010 = {f.resource_id for f in report.findings if f.rule_id == "TF-AWS-010"}
+    assert tf010 == {"aws_api_gateway_method.open_any"}
+
+
+def test_tf_aws_011_eks_public_endpoint(tmp_path: Path) -> None:
+    (tmp_path / "eks.tf").write_text(
+        """
+resource "aws_eks_cluster" "open_explicit" {
+  name     = "open-explicit"
+  role_arn = "arn:aws:iam::123456789012:role/eks"
+  vpc_config {
+    subnet_ids             = ["subnet-1"]
+    endpoint_public_access = true
+    public_access_cidrs    = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_eks_cluster" "open_default" {
+  name     = "open-default"
+  role_arn = "arn:aws:iam::123456789012:role/eks"
+  vpc_config {
+    subnet_ids = ["subnet-1"]
+  }
+}
+
+resource "aws_eks_cluster" "private_only" {
+  name     = "private-only"
+  role_arn = "arn:aws:iam::123456789012:role/eks"
+  vpc_config {
+    subnet_ids              = ["subnet-1"]
+    endpoint_private_access = true
+    endpoint_public_access  = false
+  }
+}
+
+resource "aws_eks_cluster" "restricted_cidrs" {
+  name     = "restricted-cidrs"
+  role_arn = "arn:aws:iam::123456789012:role/eks"
+  vpc_config {
+    subnet_ids             = ["subnet-1"]
+    endpoint_public_access = true
+    public_access_cidrs    = ["203.0.113.0/24"]
+  }
+}
+""",
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    tf011 = {f.resource_id for f in report.findings if f.rule_id == "TF-AWS-011"}
+    assert tf011 == {
+        "aws_eks_cluster.open_explicit",
+        "aws_eks_cluster.open_default",
+    }
+
+
+def test_tf_aws_012_ecs_privileged_container(tmp_path: Path) -> None:
+    (tmp_path / "ecs.tf").write_text(
+        """
+resource "aws_ecs_task_definition" "priv_jsonencode" {
+  family = "priv-jsonencode"
+  container_definitions = jsonencode([{
+    name       = "web"
+    image      = "nginx:1.27"
+    privileged = true
+  }])
+}
+
+resource "aws_ecs_task_definition" "priv_heredoc" {
+  family = "priv-heredoc"
+  container_definitions = <<EOF
+[{"name": "worker", "image": "alpine:3.20", "privileged": true}]
+EOF
+}
+
+resource "aws_ecs_task_definition" "safe_false" {
+  family = "safe-false"
+  container_definitions = jsonencode([{
+    name       = "app"
+    image      = "nginx:1.27"
+    privileged = false
+  }])
+}
+
+resource "aws_ecs_task_definition" "safe_omitted" {
+  family = "safe-omitted"
+  container_definitions = jsonencode([{
+    name  = "app"
+    image = "nginx:1.27"
+  }])
+}
+""",
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    tf012 = {f.resource_id for f in report.findings if f.rule_id == "TF-AWS-012"}
+    assert tf012 == {
+        "aws_ecs_task_definition.priv_jsonencode",
+        "aws_ecs_task_definition.priv_heredoc",
+    }
+
+
+def test_tf_aws_013_alb_http_listener(tmp_path: Path) -> None:
+    (tmp_path / "alb.tf").write_text(
+        """
+resource "aws_lb_listener" "plain_http" {
+  load_balancer_arn = "arn:aws:elasticloadbalancing:us-west-2:123456789012:loadbalancer/app/a/1"
+  port              = 80
+  protocol          = "HTTP"
+  default_action {
+    type             = "forward"
+    target_group_arn = "arn:aws:elasticloadbalancing:us-west-2:123456789012:targetgroup/a/1"
+  }
+}
+
+resource "aws_lb_listener" "https_ok" {
+  load_balancer_arn = "arn:aws:elasticloadbalancing:us-west-2:123456789012:loadbalancer/app/a/1"
+  port              = 443
+  protocol          = "HTTPS"
+  default_action {
+    type             = "forward"
+    target_group_arn = "arn:aws:elasticloadbalancing:us-west-2:123456789012:targetgroup/a/1"
+  }
+}
+
+resource "aws_lb_listener" "http_redirect_https" {
+  load_balancer_arn = "arn:aws:elasticloadbalancing:us-west-2:123456789012:loadbalancer/app/a/1"
+  port              = 80
+  protocol          = "HTTP"
+  default_action {
+    type = "redirect"
+    redirect {
+      port        = "443"
+      protocol    = "HTTPS"
+      status_code = "HTTP_301"
+    }
+  }
+}
+""",
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    tf013 = {f.resource_id for f in report.findings if f.rule_id == "TF-AWS-013"}
+    assert tf013 == {"aws_lb_listener.plain_http"}
+
+
+def test_tf_aws_014_rds_automated_backups(tmp_path: Path) -> None:
+    (tmp_path / "rds_backups.tf").write_text(
+        """
+resource "aws_db_instance" "zero_retention" {
+  identifier              = "zero-ret"
+  engine                  = "postgres"
+  storage_encrypted       = true
+  backup_retention_period = 0
+}
+
+resource "aws_db_instance" "omitted_retention" {
+  identifier        = "omitted-ret"
+  engine            = "postgres"
+  storage_encrypted = true
+}
+
+resource "aws_db_instance" "seven_day_retention" {
+  identifier              = "good-ret"
+  engine                  = "postgres"
+  storage_encrypted       = true
+  backup_retention_period = 7
+}
+
+resource "aws_db_instance" "read_replica" {
+  identifier          = "replica-db"
+  replicate_source_db = aws_db_instance.seven_day_retention.identifier
+  storage_encrypted   = true
+}
+""",
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    tf014 = {f.resource_id for f in report.findings if f.rule_id == "TF-AWS-014"}
+    assert tf014 == {
+        "aws_db_instance.zero_retention",
+        "aws_db_instance.omitted_retention",
+    }
+
+
+def test_tf_aws_015_dynamodb_point_in_time_recovery(tmp_path: Path) -> None:
+    (tmp_path / "dynamodb.tf").write_text(
+        """
+resource "aws_dynamodb_table" "pitr_false" {
+  name     = "pitr-false"
+  hash_key = "id"
+  point_in_time_recovery {
+    enabled = false
+  }
+}
+
+resource "aws_dynamodb_table" "pitr_omitted" {
+  name     = "pitr-omitted"
+  hash_key = "id"
+}
+
+resource "aws_dynamodb_table" "pitr_enabled" {
+  name     = "pitr-enabled"
+  hash_key = "id"
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+""",
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    tf015 = {f.resource_id for f in report.findings if f.rule_id == "TF-AWS-015"}
+    assert tf015 == {
+        "aws_dynamodb_table.pitr_false",
+        "aws_dynamodb_table.pitr_omitted",
+    }
+
+
+def test_tf_aws_016_vpc_flow_logs(tmp_path: Path) -> None:
+    (tmp_path / "vpc.tf").write_text(
+        """
+resource "aws_vpc" "no_logs" {
+  cidr_block = "10.0.0.0/16"
+}
+
+resource "aws_vpc" "with_logs" {
+  cidr_block = "10.1.0.0/16"
+}
+
+resource "aws_flow_log" "main" {
+  vpc_id               = aws_vpc.with_logs.id
+  traffic_type         = "ALL"
+  log_destination_type = "s3"
+  log_destination      = "arn:aws:s3:::audit-flow-logs"
+}
+""",
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    tf016 = {f.resource_id for f in report.findings if f.rule_id == "TF-AWS-016"}
+    assert tf016 == {"aws_vpc.no_logs"}
+
+
+def test_tf_aws_017_s3_versioning_and_logging(tmp_path: Path) -> None:
+    (tmp_path / "s3_ver_log.tf").write_text(
+        """
+resource "aws_s3_bucket" "missing_both" {
+  bucket = "missing-both"
+}
+
+resource "aws_s3_bucket" "only_versioned" {
+  bucket = "only-versioned"
+}
+
+resource "aws_s3_bucket_versioning" "only_ver" {
+  bucket = aws_s3_bucket.only_versioned.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket" "modern_secure" {
+  bucket = "modern-secure"
+}
+
+resource "aws_s3_bucket_versioning" "modern_ver" {
+  bucket = aws_s3_bucket.modern_secure.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_logging" "modern_log" {
+  bucket        = aws_s3_bucket.modern_secure.id
+  target_bucket = "central-logs"
+  target_prefix = "modern/"
+}
+
+resource "aws_s3_bucket" "legacy_secure" {
+  bucket = "legacy-secure"
+  versioning {
+    enabled = true
+  }
+  logging {
+    target_bucket = "central-logs"
+    target_prefix = "legacy/"
+  }
+}
+""",
+        encoding="utf-8",
+    )
+
+    report = scan_paths([tmp_path])
+    tf017 = {f.resource_id for f in report.findings if f.rule_id == "TF-AWS-017"}
+    assert tf017 == {
+        "aws_s3_bucket.missing_both",
+        "aws_s3_bucket.only_versioned",
+    }
+
 
 
 

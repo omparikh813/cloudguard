@@ -28,18 +28,20 @@ rules:
 
   - id: TF-AWS-004
     title: Storage Encryption at Rest Disabled
-    description: EBS volume, RDS instance, or RDS cluster disables encryption at rest
+    description: EBS volume, EC2 block device, RDS instance, or RDS cluster disables encryption at rest
     severity: HIGH
     baseline: CIS AWS
     provider: aws
     target: resource
     resource_types:
       - aws_ebs_volume
+      - aws_instance
       - aws_db_instance
       - aws_rds_cluster
     remediation: >-
       Enable encryption at rest by setting encrypted = true on aws_ebs_volume
-      or storage_encrypted = true on aws_db_instance and aws_rds_cluster.
+      and aws_instance block devices, or storage_encrypted = true on
+      aws_db_instance and aws_rds_cluster.
     when:
       any:
         - all:
@@ -47,6 +49,11 @@ rules:
               equals: aws_ebs_volume
             - path: encrypted
               is_true: false
+        - all:
+            - path: _resource_type
+              equals: aws_instance
+            - path: _has_unencrypted_block_device
+              is_true: true
         - all:
             - path: _resource_type
               in:
@@ -157,3 +164,60 @@ rules:
               is_true: false
             - path: key
               matches_regex: '(?i)(?:password|passwd|secret|api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|auth[_-]?token|client[_-]?secret|\btoken\b|_token$)'
+
+  - id: TF-AWS-010
+    title: API Gateway Method Allows Unauthenticated Access
+    description: API Gateway method sets authorization = "NONE" on a non-OPTIONS endpoint
+    severity: HIGH
+    baseline: CIS AWS
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_api_gateway_method
+    remediation: >-
+      Configure authorization to AWS_IAM, COGNITO_USER_POOLS, or CUSTOM on
+      non-OPTIONS API Gateway methods instead of NONE.
+    when:
+      all:
+        - path: authorization
+          equals: NONE
+        - path: http_method
+          not_equals: OPTIONS
+
+  - id: TF-AWS-014
+    title: RDS Instance Automated Backups Disabled
+    description: RDS database instance sets backup_retention_period to 0 or omits automated backups
+    severity: MEDIUM
+    baseline: CIS AWS
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_db_instance
+    remediation: >-
+      Set backup_retention_period to a positive number of days (for example, 7 or
+      higher) on primary aws_db_instance resources.
+    when:
+      all:
+        - path: replicate_source_db
+          exists: false
+        - any:
+            - path: backup_retention_period
+              exists: false
+            - path: backup_retention_period
+              lte: 0
+
+  - id: TF-AWS-015
+    title: DynamoDB Point-in-Time Recovery Disabled
+    description: DynamoDB table disables or omits point_in_time_recovery
+    severity: MEDIUM
+    baseline: AWS Guide
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_dynamodb_table
+    remediation: >-
+      Add a point_in_time_recovery block with enabled = true on aws_dynamodb_table
+      resources to protect against accidental writes or deletions.
+    when:
+      path: point_in_time_recovery.enabled
+      is_true: false

@@ -3,6 +3,15 @@
 resource "aws_s3_bucket" "archive_logs" {
   bucket = "corp-hardened-archive-logs"
 
+  versioning {
+    enabled = true
+  }
+
+  logging {
+    target_bucket = "corp-central-audit-sink"
+    target_prefix = "archive-logs/"
+  }
+
   server_side_encryption_configuration {
     rule {
       apply_server_side_encryption_by_default {

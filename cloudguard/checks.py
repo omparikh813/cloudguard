@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable
+
+import hcl2
 
 from cloudguard.reporting import Finding
 
@@ -44,6 +47,23 @@ K8S_WORKLOAD_KINDS: frozenset[str] = frozenset(
 
 _TF_REF_RE = re.compile(
     r"^(?:\$\{)?(?P<rtype>[a-zA-Z0-9_]+)\.(?P<rname>[a-zA-Z0-9_-]+)(?:\.[a-zA-Z0-9_]+)?\}?$"
+)
+
+_JSONENCODE_RE = re.compile(
+    r"^\s*(?:\$\{)?\s*jsonencode\((.*)\)\s*\}?\s*$",
+    re.DOTALL,
+)
+
+_HCL2_OPTIONS = (
+    hcl2.SerializationOptions(
+        with_comments=False,
+        with_meta=False,
+        explicit_blocks=False,
+        preserve_heredocs=False,
+        strip_string_quotes=True,
+    )
+    if hasattr(hcl2, "SerializationOptions")
+    else None
 )
 
 
@@ -548,6 +568,324 @@ def check_k8s_network_policy(records: list[ResourceRecord]) -> list[Finding]:
     return findings
 
 
+def _decode_json_list(raw: Any) -> list[dict[str, Any]]:
+    """Decode an HCL2 jsonencode([...]), JSON string/heredoc, or list of dicts."""
+    parsed: Any = None
+    if isinstance(raw, list):
+        parsed = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        match = _JSONENCODE_RE.match(text)
+        if match:
+            inner = match.group(1).strip()
+            try:
+                loaded = (
+                    hcl2.loads(f"_ = {inner}", serialization_options=_HCL2_OPTIONS)
+                    if _HCL2_OPTIONS is not None
+                    else hcl2.loads(f"_ = {inner}")
+                )
+                parsed = loaded.get("_")
+            except Exception:
+                return []
+        elif text.startswith("["):
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                return []
+    if not isinstance(parsed, list):
+        return []
+    return [item for item in parsed if isinstance(item, dict)]
+
+
+def check_eks_public_endpoint(records: list[ResourceRecord]) -> list[Finding]:
+    """TF-AWS-011: EKS cluster exposes public API endpoint to 0.0.0.0/0 or ::/0."""
+    rule = _RULE_MAP["TF-AWS-011"]
+    findings: list[Finding] = []
+
+    for rec in records:
+        if rec.resource_type != "aws_eks_cluster":
+            continue
+        vpc_configs = [b for b in _as_list(rec.attributes.get("vpc_config")) if isinstance(b, dict)]
+        vpc_cfg = vpc_configs[0] if vpc_configs else {}
+
+        # AWS EKS defaults endpoint_public_access to true when omitted
+        if "endpoint_public_access" not in vpc_cfg or vpc_cfg.get("endpoint_public_access") is None:
+            public_enabled = True
+        else:
+            public_enabled = _as_bool(vpc_cfg.get("endpoint_public_access"))
+
+        if not public_enabled:
+            continue
+
+        raw_cidrs = vpc_cfg.get("public_access_cidrs")
+        cidrs = [str(c).strip() for c in _as_list(raw_cidrs) if isinstance(c, str) and c.strip()]
+
+        # AWS EKS defaults public_access_cidrs to ["0.0.0.0/0"] when omitted/empty
+        if not cidrs:
+            reason = "public API endpoint enabled with unrestricted default CIDRs (0.0.0.0/0)"
+        else:
+            exposed = sorted(c for c in cidrs if c in PUBLIC_CIDRS)
+            if not exposed:
+                continue
+            reason = f"public API endpoint allows unrestricted CIDR(s): {', '.join(exposed)}"
+
+        findings.append(
+            Finding(
+                rule_id=rule.id,
+                title=rule.title,
+                description=rule.description,
+                severity=rule.severity,
+                baseline=rule.baseline,
+                provider=rule.provider,
+                resource_type=rec.resource_type,
+                resource_name=rec.name,
+                resource_id=rec.resource_id,
+                file_path=rec.file_path,
+                line=rec.line,
+                remediation=rule.remediation,
+                details=reason,
+            )
+        )
+
+    return findings
+
+
+def check_ecs_privileged_container(records: list[ResourceRecord]) -> list[Finding]:
+    """TF-AWS-012: ECS task definition runs a container with privileged = true."""
+    rule = _RULE_MAP["TF-AWS-012"]
+    findings: list[Finding] = []
+
+    for rec in records:
+        if rec.resource_type != "aws_ecs_task_definition":
+            continue
+        containers = _decode_json_list(rec.attributes.get("container_definitions"))
+        privileged_names: list[str] = []
+        for idx, container in enumerate(containers):
+            if _as_bool(container.get("privileged")):
+                privileged_names.append(str(container.get("name") or f"container-{idx}"))
+
+        if privileged_names:
+            findings.append(
+                Finding(
+                    rule_id=rule.id,
+                    title=rule.title,
+                    description=rule.description,
+                    severity=rule.severity,
+                    baseline=rule.baseline,
+                    provider=rule.provider,
+                    resource_type=rec.resource_type,
+                    resource_name=rec.name,
+                    resource_id=rec.resource_id,
+                    file_path=rec.file_path,
+                    line=rec.line,
+                    remediation=rule.remediation,
+                    details=f"Privileged ECS container(s) in container_definitions: {', '.join(privileged_names)}",
+                )
+            )
+
+    return findings
+
+
+def check_alb_http_listener(records: list[ResourceRecord]) -> list[Finding]:
+    """TF-AWS-013: ALB listener uses plain HTTP without redirecting to HTTPS."""
+    rule = _RULE_MAP["TF-AWS-013"]
+    findings: list[Finding] = []
+
+    for rec in records:
+        if rec.resource_type not in {"aws_lb_listener", "aws_alb_listener"}:
+            continue
+        protocol = str(rec.attributes.get("protocol", "")).strip().upper()
+        if protocol != "HTTP":
+            continue
+
+        has_https_redirect = False
+        for action in _as_list(rec.attributes.get("default_action")):
+            if not isinstance(action, dict):
+                continue
+            if str(action.get("type", "")).strip().lower() != "redirect":
+                continue
+            for redir in _as_list(action.get("redirect")):
+                if (
+                    isinstance(redir, dict)
+                    and str(redir.get("protocol", "")).strip().upper() == "HTTPS"
+                ):
+                    has_https_redirect = True
+                    break
+            if has_https_redirect:
+                break
+
+        if not has_https_redirect:
+            findings.append(
+                Finding(
+                    rule_id=rule.id,
+                    title=rule.title,
+                    description=rule.description,
+                    severity=rule.severity,
+                    baseline=rule.baseline,
+                    provider=rule.provider,
+                    resource_type=rec.resource_type,
+                    resource_name=rec.name,
+                    resource_id=rec.resource_id,
+                    file_path=rec.file_path,
+                    line=rec.line,
+                    remediation=rule.remediation,
+                    details="HTTP listener lacks a default_action redirecting traffic to HTTPS",
+                )
+            )
+
+    return findings
+
+
+def _extract_vpc_ref(raw_value: Any) -> tuple[str | None, str | None]:
+    """Return (terraform_vpc_name, literal_vpc_id) from a vpc_id attribute."""
+    if not isinstance(raw_value, str):
+        return None, None
+    cleaned = raw_value.strip().strip('"').strip("'")
+    match = _TF_REF_RE.match(cleaned)
+    if match and match.group("rtype") == "aws_vpc":
+        return match.group("rname"), None
+    return None, cleaned
+
+
+def check_vpc_flow_logs(records: list[ResourceRecord]) -> list[Finding]:
+    """TF-AWS-016: AWS VPC lacks an associated aws_flow_log resource."""
+    rule = _RULE_MAP["TF-AWS-016"]
+    vpcs = [r for r in records if r.resource_type == "aws_vpc"]
+    if not vpcs:
+        return []
+
+    flow_logs = [r for r in records if r.resource_type == "aws_flow_log"]
+    vpc_by_name: dict[str, ResourceRecord] = {v.name: v for v in vpcs}
+    vpc_by_id: dict[str, ResourceRecord] = {}
+    for v in vpcs:
+        vid = v.attributes.get("id")
+        if isinstance(vid, str) and vid:
+            vpc_by_id[vid] = v
+
+    covered_vpc_ids: set[str] = set()
+    for fl in flow_logs:
+        ref_name, literal = _extract_vpc_ref(fl.attributes.get("vpc_id"))
+        if ref_name and ref_name in vpc_by_name:
+            covered_vpc_ids.add(vpc_by_name[ref_name].resource_id)
+        elif literal and literal in vpc_by_id:
+            covered_vpc_ids.add(vpc_by_id[literal].resource_id)
+
+    findings: list[Finding] = []
+    for vpc in vpcs:
+        if vpc.resource_id not in covered_vpc_ids:
+            findings.append(
+                Finding(
+                    rule_id=rule.id,
+                    title=rule.title,
+                    description=rule.description,
+                    severity=rule.severity,
+                    baseline=rule.baseline,
+                    provider=rule.provider,
+                    resource_type=vpc.resource_type,
+                    resource_name=vpc.name,
+                    resource_id=vpc.resource_id,
+                    file_path=vpc.file_path,
+                    line=vpc.line,
+                    remediation=rule.remediation,
+                    details="VPC has no associated aws_flow_log resource",
+                )
+            )
+    return findings
+
+
+def check_s3_versioning_and_logging(records: list[ResourceRecord]) -> list[Finding]:
+    """TF-AWS-017: S3 bucket lacks enabled versioning or access logging."""
+    rule = _RULE_MAP["TF-AWS-017"]
+    buckets = [r for r in records if r.resource_type == "aws_s3_bucket"]
+    if not buckets:
+        return []
+
+    ver_resources = [r for r in records if r.resource_type == "aws_s3_bucket_versioning"]
+    log_resources = [r for r in records if r.resource_type == "aws_s3_bucket_logging"]
+
+    bucket_by_name: dict[str, ResourceRecord] = {b.name: b for b in buckets}
+    bucket_by_literal: dict[str, ResourceRecord] = {}
+    for b in buckets:
+        lit = b.attributes.get("bucket")
+        if isinstance(lit, str) and lit:
+            bucket_by_literal[lit] = b
+
+    def _resolve_bucket(attr_value: Any) -> ResourceRecord | None:
+        ref_name, literal = _extract_s3_bucket_ref(attr_value)
+        if ref_name and ref_name in bucket_by_name:
+            return bucket_by_name[ref_name]
+        if literal and literal in bucket_by_literal:
+            return bucket_by_literal[literal]
+        return None
+
+    versioned_bucket_ids: set[str] = set()
+    for vrec in ver_resources:
+        target = _resolve_bucket(vrec.attributes.get("bucket"))
+        if target is None:
+            continue
+        for cfg in _as_list(vrec.attributes.get("versioning_configuration")):
+            if (
+                isinstance(cfg, dict)
+                and str(cfg.get("status", "")).strip().lower() == "enabled"
+            ):
+                versioned_bucket_ids.add(target.resource_id)
+                break
+
+    logged_bucket_ids: set[str] = set()
+    for lrec in log_resources:
+        target = _resolve_bucket(lrec.attributes.get("bucket"))
+        if target is None:
+            continue
+        tb = lrec.attributes.get("target_bucket")
+        if isinstance(tb, str) and tb.strip():
+            logged_bucket_ids.add(target.resource_id)
+
+    findings: list[Finding] = []
+    for bucket in buckets:
+        has_inline_ver = any(
+            isinstance(v, dict) and _as_bool(v.get("enabled"))
+            for v in _as_list(bucket.attributes.get("versioning"))
+        )
+        has_inline_log = any(
+            isinstance(lg, dict)
+            and isinstance(lg.get("target_bucket"), str)
+            and lg["target_bucket"].strip() != ""
+            for lg in _as_list(bucket.attributes.get("logging"))
+        )
+
+        has_versioning = has_inline_ver or (bucket.resource_id in versioned_bucket_ids)
+        has_logging = has_inline_log or (bucket.resource_id in logged_bucket_ids)
+
+        missing: list[str] = []
+        if not has_versioning:
+            missing.append("missing enabled versioning")
+        if not has_logging:
+            missing.append("missing access logging")
+
+        if missing:
+            findings.append(
+                Finding(
+                    rule_id=rule.id,
+                    title=rule.title,
+                    description=rule.description,
+                    severity=rule.severity,
+                    baseline=rule.baseline,
+                    provider=rule.provider,
+                    resource_type=bucket.resource_type,
+                    resource_name=bucket.name,
+                    resource_id=bucket.resource_id,
+                    file_path=bucket.file_path,
+                    line=bucket.line,
+                    remediation=rule.remediation,
+                    details="; ".join(missing),
+                )
+            )
+
+    return findings
+
+
 PYTHON_RULES: list[PythonRule] = [
     PythonRule(
         id="TF-AWS-001",
@@ -581,6 +919,78 @@ PYTHON_RULES: list[PythonRule] = [
             "trusted internal IP ranges or security group references."
         ),
         fn=check_security_group_open_ports,
+    ),
+    PythonRule(
+        id="TF-AWS-011",
+        title="EKS Cluster Public API Endpoint Unrestricted",
+        description=(
+            "EKS cluster enables public API endpoint access with unrestricted "
+            "0.0.0.0/0 or ::/0 CIDRs (explicit or by default)"
+        ),
+        severity="HIGH",
+        baseline="CIS EKS",
+        provider="aws",
+        remediation=(
+            "Set vpc_config.endpoint_public_access = false for private-only API "
+            "access or restrict vpc_config.public_access_cidrs to trusted IP ranges."
+        ),
+        fn=check_eks_public_endpoint,
+    ),
+    PythonRule(
+        id="TF-AWS-012",
+        title="ECS Task Definition Runs Privileged Container",
+        description=(
+            "ECS task definition sets privileged: true in container_definitions"
+        ),
+        severity="CRITICAL",
+        baseline="CIS AWS",
+        provider="aws",
+        remediation=(
+            "Set privileged to false (or omit it) in every container inside "
+            "aws_ecs_task_definition.container_definitions."
+        ),
+        fn=check_ecs_privileged_container,
+    ),
+    PythonRule(
+        id="TF-AWS-013",
+        title="Load Balancer Listener Uses Plain HTTP Without HTTPS Redirect",
+        description=(
+            "ALB listener accepts plain HTTP traffic without redirecting to HTTPS"
+        ),
+        severity="MEDIUM",
+        baseline="AWS Guide",
+        provider="aws",
+        remediation=(
+            "Use protocol = \"HTTPS\" with a TLS certificate or configure the HTTP "
+            "listener default_action to redirect all traffic to HTTPS."
+        ),
+        fn=check_alb_http_listener,
+    ),
+    PythonRule(
+        id="TF-AWS-016",
+        title="VPC Lacks Flow Logs",
+        description="AWS VPC does not have an associated aws_flow_log resource",
+        severity="MEDIUM",
+        baseline="CIS AWS",
+        provider="aws",
+        remediation=(
+            "Attach an aws_flow_log resource referencing the VPC to capture "
+            "network traffic metadata for auditing and incident response."
+        ),
+        fn=check_vpc_flow_logs,
+    ),
+    PythonRule(
+        id="TF-AWS-017",
+        title="S3 Bucket Missing Versioning or Access Logging",
+        description="S3 bucket lacks enabled versioning or server access logging",
+        severity="MEDIUM",
+        baseline="CIS AWS",
+        provider="aws",
+        remediation=(
+            "Enable versioning (aws_s3_bucket_versioning with status = \"Enabled\") "
+            "and access logging (aws_s3_bucket_logging with target_bucket) on S3 buckets."
+        ),
+        fn=check_s3_versioning_and_logging,
     ),
     PythonRule(
         id="K8S-010",

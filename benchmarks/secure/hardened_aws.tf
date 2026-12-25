@@ -27,6 +27,19 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "hardened_data_sse
   }
 }
 
+resource "aws_s3_bucket_versioning" "hardened_data_versioning" {
+  bucket = aws_s3_bucket.hardened_data.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_logging" "hardened_data_logging" {
+  bucket        = aws_s3_bucket.hardened_data.id
+  target_bucket = "corp-central-access-logs"
+  target_prefix = "hardened-data/"
+}
+
 resource "aws_iam_role" "app_runtime_role" {
   name = "corp-app-runtime-role"
   assume_role_policy = jsonencode({
@@ -78,11 +91,12 @@ resource "aws_ebs_volume" "hardened_volume" {
 }
 
 resource "aws_db_instance" "hardened_postgres" {
-  identifier          = "corp-hardened-postgres"
-  engine              = "postgres"
-  storage_encrypted   = var.enable_encryption
-  publicly_accessible = false
-  kms_key_id          = aws_kms_key.app_data_key.arn
+  identifier              = "corp-hardened-postgres"
+  engine                  = "postgres"
+  storage_encrypted       = var.enable_encryption
+  publicly_accessible     = false
+  backup_retention_period = 7
+  kms_key_id              = aws_kms_key.app_data_key.arn
 }
 
 resource "aws_rds_cluster" "hardened_aurora" {

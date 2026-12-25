@@ -2,7 +2,7 @@
 
 **CloudGuard** checks your **AWS Terraform** and **Kubernetes** configuration files for common security mistakes *before* anything is deployed to the cloud.
 
-It runs locally with zero setup, comes with **20 built-in security rules** (based on CIS AWS, CIS Kubernetes, NSA/CISA, AWS Security Guide, and CWE-798), and shows exact counts of files checked, issues found, and exceptions ignored.
+It runs locally with zero setup, comes with **28 built-in security rules** (based on CIS AWS, CIS EKS, CIS Kubernetes, NSA/CISA, AWS Security Guide, and CWE-798), and shows exact counts of files checked, issues found, and exceptions ignored.
 
 ## What Files It Checks
 
@@ -28,10 +28,10 @@ cloudguard benchmark
 
 ## Commands
 
-CloudGuard separates rule configuration from scanning: update active rules for `cloudguard scan` via `cloudguard rules`, while `cloudguard benchmark` always tests the 20 built-in default rules.
+CloudGuard separates rule configuration from scanning: update active rules for `cloudguard scan` via `cloudguard rules`, while `cloudguard benchmark` always tests the 28 built-in default rules.
 
 ### `cloudguard rules`
-Displays the security rules currently active and lets you customize which ones `cloudguard scan` runs. Any changes you make—such as adding custom rules, swapping the rules folder, or setting a minimum risk level—are saved automatically for future scans. Use `--reset` at any time to return to the 20 built-in default rules.
+Displays the security rules currently active and lets you customize which ones `cloudguard scan` runs. Any changes you make—such as adding custom rules, swapping the rules folder, or setting a minimum risk level—are saved automatically for future scans. Use `--reset` at any time to return to the 28 built-in default rules.
 
 ```bash
 cloudguard rules [--provider aws|kubernetes] [--format table|json] [--rules-dir DIR] [--extra-rules-dir DIR] [--severity LEVEL] [--reset]
@@ -42,7 +42,7 @@ cloudguard rules [--provider aws|kubernetes] [--format table|json] [--rules-dir 
 | `--rules-dir DIR` | Replace the built-in YAML rules folder with a custom folder |
 | `--extra-rules-dir DIR` | Add a custom YAML rules folder on top of active rules (repeatable) |
 | `--severity {CRITICAL,HIGH,MEDIUM,LOW}` | Only run rules at or above this risk level |
-| `--reset` | Reset active rules back to the 20 built-in defaults |
+| `--reset` | Reset active rules back to the 28 built-in defaults |
 | `--provider {aws,kubernetes}` | Filter displayed rules by provider (display-only) |
 | `--format {table,json}` | Output format (default: `table`) |
 
@@ -61,7 +61,7 @@ cloudguard scan <paths... | -> [--format table|json|markdown|sarif] [--no-save] 
 | `--diff-from FILE` | Compare against an earlier JSON report to show `resolved`, `remaining`, and `new` counts |
 
 ### `cloudguard benchmark`
-Measures CloudGuard's accuracy against the labeled insecure, hardened, and edge-case sample files in `benchmarks/` using the **20 built-in default rules** (unaffected by custom `cloudguard rules` changes). It compares every finding against `expected_findings.json` to calculate exact True Positives, False Positives, False Negatives, Precision, Recall, and F1 stamped with the current Git commit. This gives you a quick, repeatable way to see both strengths and real edge-case gaps as the scanner improves.
+Measures CloudGuard's accuracy against the labeled insecure, hardened, and edge-case sample files in `benchmarks/` using the **28 built-in default rules** (unaffected by custom `cloudguard rules` changes). It compares every finding against `expected_findings.json` to calculate exact True Positives, False Positives, False Negatives, Precision, Recall, and F1 stamped with the current Git commit. This gives you a quick, repeatable way to see both strengths and real edge-case gaps as the scanner improves.
 
 ```bash
 cloudguard benchmark [--format table|json]
@@ -94,7 +94,7 @@ cloudguard scan ./infra --format json            # saves to reports/infra_report
 cloudguard scan ./infra --diff-from reports/infra_report.json
 ```
 
-**Verify scanner accuracy with the built-in benchmark (always uses the 20 default rules):**
+**Verify scanner accuracy with the built-in benchmark (always uses the 28 default rules):**
 ```bash
 cloudguard benchmark
 ```
@@ -109,27 +109,27 @@ resource "aws_s3_bucket" "site" { bucket = "my-site" }
 
 ---
 
-## What the 20 Built-in Rules Catch
+## What the 28 Built-in Rules Catch
 
-- **AWS Terraform (`TF-AWS-001` – `TF-AWS-009`):** Public S3 buckets, overly broad IAM permissions (`*`), open SSH/database firewall ports, unencrypted disks and databases, missing S3 encryption or KMS key rotation, incomplete CloudTrail logging, publicly exposed RDS/Redshift databases, EC2 instances missing IMDSv2, and hardcoded passwords/keys.
+- **AWS Terraform (`TF-AWS-001` – `TF-AWS-017`):** Public S3 buckets, overly broad IAM permissions (`*`), open SSH/database firewall ports, unencrypted EBS/EC2/RDS storage, missing S3 encryption or KMS key rotation, incomplete CloudTrail logging, publicly exposed RDS/Redshift databases, EC2 instances missing IMDSv2, hardcoded passwords/keys, unauthenticated API Gateway methods, open EKS public endpoints, privileged ECS containers, plain HTTP ALB listeners, disabled RDS automated backups, disabled DynamoDB point-in-time recovery, VPCs missing flow logs, and S3 buckets missing versioning or access logging.
 - **Kubernetes (`K8S-001` – `K8S-011`):** Privileged containers, containers running as root, missing privilege-escalation locks, host network/PID/IPC sharing, risky host folder mounts (`/`, `/etc`, `docker.sock`, `/proc`), Linux capabilities not dropped, writable root filesystems, missing CPU/memory limits, overly broad RBAC roles or secrets access, namespaces missing a `NetworkPolicy`, and images using `:latest` or no version tag.
 
 ## Benchmark Results
 
-Run `cloudguard benchmark` to verify CloudGuard's 20 built-in rules against all 27 sample configuration files in `benchmarks/vulnerable/` and `benchmarks/secure/` (including edge cases covering dynamic Terraform blocks, cross-module inputs, label-scoped NetworkPolicies, and account-level EBS encryption):
+Run `cloudguard benchmark` to verify CloudGuard's 28 built-in rules against all 29 sample configuration files in `benchmarks/vulnerable/` and `benchmarks/secure/` (including edge cases covering dynamic Terraform blocks, cross-module inputs, label-scoped NetworkPolicies, and account-level EBS encryption):
 
 | Metric | Result |
 | :--- | ---: |
-| Configuration files scanned | 27 |
-| Resources evaluated | 86 |
-| Rules covered | 20 / 20 |
+| Configuration files scanned | 29 |
+| Resources evaluated | 130 |
+| Rules covered | 28 / 28 |
 | Parse errors | 0 |
-| True Positives | 93 |
+| True Positives | 117 |
 | False Positives | 1 |
 | False Negatives | 0 |
-| **Precision** | **0.9894** |
+| **Precision** | **0.9915** |
 | **Recall** | **1.0000** |
-| **F1 Score** | **0.9947** |
+| **F1 Score** | **0.9957** |
 
 ### Test & Benchmark Sample Sources
 
