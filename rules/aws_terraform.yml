@@ -1,7 +1,7 @@
 rules:
   - id: TF-AWS-002
-    title: IAM Policy Grants Wildcard Action or Resource
-    description: IAM policy or assume-role trust policy grants wildcard Action "*" or Resource "*"
+    title: Overly Permissive IAM Policy or Trust Relationship
+    description: IAM policy or trust policy grants wildcard Action "*", Resource "*", or unrestricted Principal "*"
     severity: CRITICAL
     baseline: CIS AWS
     provider: aws
@@ -12,10 +12,14 @@ rules:
       - aws_iam_role_policy
       - aws_iam_user_policy
       - aws_iam_group_policy
+      - aws_s3_bucket_policy
+      - aws_sqs_queue_policy
+      - aws_sns_topic_policy
       - data.aws_iam_policy_document
     remediation: >-
-      Scope IAM policy statements to explicit least-privilege actions and
-      specific resource ARNs instead of using "*".
+      Scope IAM policy statements to explicit least-privilege actions,
+      specific resource ARNs, and named principals (or add a restricting
+      Condition such as aws:PrincipalOrgID or aws:SourceArn).
     when:
       all:
         - path: Effect
@@ -25,10 +29,17 @@ rules:
               contains: "*"
             - path: Resource
               contains: "*"
+            - all:
+                - path: is_wildcard_principal
+                  is_true: true
+                - path: has_condition
+                  is_true: false
 
   - id: TF-AWS-004
     title: Storage Encryption at Rest Disabled
-    description: EBS volume, EC2 block device, RDS instance, or RDS cluster disables encryption at rest
+    description: >-
+      Storage, database, file system, cache, or search resource disables or
+      omits encryption at rest
     severity: HIGH
     baseline: CIS AWS
     provider: aws
@@ -38,15 +49,26 @@ rules:
       - aws_instance
       - aws_db_instance
       - aws_rds_cluster
+      - aws_docdb_cluster
+      - aws_neptune_cluster
+      - aws_efs_file_system
+      - aws_redshift_cluster
+      - aws_elasticache_replication_group
+      - aws_opensearch_domain
+      - aws_elasticsearch_domain
     remediation: >-
-      Enable encryption at rest by setting encrypted = true on aws_ebs_volume
-      and aws_instance block devices, or storage_encrypted = true on
-      aws_db_instance and aws_rds_cluster.
+      Enable encryption at rest (encrypted = true on EBS/EC2/EFS/Redshift,
+      storage_encrypted = true on RDS/Aurora/DocumentDB/Neptune,
+      at_rest_encryption_enabled = true on ElastiCache, or
+      encrypt_at_rest.enabled = true on OpenSearch).
     when:
       any:
         - all:
             - path: _resource_type
-              equals: aws_ebs_volume
+              in:
+                - aws_ebs_volume
+                - aws_efs_file_system
+                - aws_redshift_cluster
             - path: encrypted
               is_true: false
         - all:
@@ -59,7 +81,21 @@ rules:
               in:
                 - aws_db_instance
                 - aws_rds_cluster
+                - aws_docdb_cluster
+                - aws_neptune_cluster
             - path: storage_encrypted
+              is_true: false
+        - all:
+            - path: _resource_type
+              equals: aws_elasticache_replication_group
+            - path: at_rest_encryption_enabled
+              is_true: false
+        - all:
+            - path: _resource_type
+              in:
+                - aws_opensearch_domain
+                - aws_elasticsearch_domain
+            - path: encrypt_at_rest.enabled
               is_true: false
 
   - id: TF-AWS-005
@@ -109,17 +145,19 @@ rules:
 
   - id: TF-AWS-007
     title: Database or Data Warehouse Publicly Accessible
-    description: RDS database instance or Redshift cluster sets publicly_accessible = true
+    description: RDS instance, Aurora cluster instance, Redshift cluster, or DMS instance sets publicly_accessible = true
     severity: MEDIUM
     baseline: CIS AWS
     provider: aws
     target: resource
     resource_types:
       - aws_db_instance
+      - aws_rds_cluster_instance
       - aws_redshift_cluster
+      - aws_dms_replication_instance
     remediation: >-
-      Set publicly_accessible = false and place database clusters inside
-      private subnets with restricted security group ingress.
+      Set publicly_accessible = false and place database instances and clusters
+      inside private subnets with restricted security group ingress.
     when:
       path: publicly_accessible
       is_true: true
@@ -166,43 +204,67 @@ rules:
               matches_regex: '(?i)(?:password|passwd|secret|api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|auth[_-]?token|client[_-]?secret|\btoken\b|_token$)'
 
   - id: TF-AWS-010
-    title: API Gateway Method Allows Unauthenticated Access
-    description: API Gateway method sets authorization = "NONE" on a non-OPTIONS endpoint
+    title: API Gateway Endpoint Allows Unauthenticated Access
+    description: API Gateway REST method or HTTP/WebSocket route allows unauthenticated access on a non-OPTIONS endpoint
     severity: HIGH
     baseline: CIS AWS
     provider: aws
     target: resource
     resource_types:
       - aws_api_gateway_method
+      - aws_apigatewayv2_route
     remediation: >-
-      Configure authorization to AWS_IAM, COGNITO_USER_POOLS, or CUSTOM on
-      non-OPTIONS API Gateway methods instead of NONE.
+      Configure authentication (such as AWS_IAM, JWT, COGNITO_USER_POOLS, or
+      CUSTOM) on non-OPTIONS API Gateway methods and routes instead of NONE.
     when:
-      all:
-        - path: authorization
-          equals: NONE
-        - path: http_method
-          not_equals: OPTIONS
+      any:
+        - all:
+            - path: _resource_type
+              equals: aws_api_gateway_method
+            - path: authorization
+              equals: NONE
+            - path: http_method
+              not_equals: OPTIONS
+        - all:
+            - path: _resource_type
+              equals: aws_apigatewayv2_route
+            - any:
+                - path: authorization_type
+                  exists: false
+                - path: authorization_type
+                  equals: NONE
+            - not:
+                path: route_key
+                matches_regex: '(?i)^OPTIONS\b'
 
   - id: TF-AWS-014
-    title: RDS Instance Automated Backups Disabled
-    description: RDS database instance sets backup_retention_period to 0 or omits automated backups
+    title: RDS Automated Backups Disabled
+    description: RDS database instance or cluster sets backup_retention_period to 0 or omits automated backups
     severity: MEDIUM
     baseline: CIS AWS
     provider: aws
     target: resource
     resource_types:
       - aws_db_instance
+      - aws_rds_cluster
     remediation: >-
       Set backup_retention_period to a positive number of days (for example, 7 or
-      higher) on primary aws_db_instance resources.
+      higher) on primary RDS instances and Aurora clusters.
     when:
-      all:
-        - path: replicate_source_db
-          exists: false
-        - any:
-            - path: backup_retention_period
+      any:
+        - all:
+            - path: _resource_type
+              equals: aws_db_instance
+            - path: replicate_source_db
               exists: false
+            - any:
+                - path: backup_retention_period
+                  exists: false
+                - path: backup_retention_period
+                  lte: 0
+        - all:
+            - path: _resource_type
+              equals: aws_rds_cluster
             - path: backup_retention_period
               lte: 0
 
@@ -221,3 +283,106 @@ rules:
     when:
       path: point_in_time_recovery.enabled
       is_true: false
+
+  - id: TF-AWS-018
+    title: Lambda Function URL Allows Unauthenticated Access
+    description: Lambda function URL sets authorization_type = "NONE" or omits authentication
+    severity: HIGH
+    baseline: AWS Guide
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_lambda_function_url
+    remediation: >-
+      Set authorization_type = "AWS_IAM" on aws_lambda_function_url resources
+      so callers must authenticate with IAM credentials.
+    when:
+      any:
+        - path: authorization_type
+          exists: false
+        - path: authorization_type
+          equals: NONE
+
+  - id: TF-AWS-019
+    title: ElastiCache Encryption in Transit Disabled
+    description: ElastiCache replication group disables or omits transit_encryption_enabled
+    severity: HIGH
+    baseline: CIS AWS
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_elasticache_replication_group
+    remediation: >-
+      Set transit_encryption_enabled = true on aws_elasticache_replication_group
+      resources to encrypt data moving between clients and cache nodes.
+    when:
+      path: transit_encryption_enabled
+      is_true: false
+
+  - id: TF-AWS-022
+    title: SQS Queue Server-Side Encryption Disabled
+    description: SQS queue disables sqs_managed_sse_enabled without configuring a KMS key
+    severity: MEDIUM
+    baseline: CIS AWS
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_sqs_queue
+    remediation: >-
+      Enable sqs_managed_sse_enabled = true (SSE-SQS) or set kms_master_key_id
+      to encrypt messages stored in aws_sqs_queue resources.
+    when:
+      all:
+        - path: sqs_managed_sse_enabled
+          equals: false
+        - path: kms_master_key_id
+          exists: false
+
+  - id: TF-AWS-023
+    title: SNS Topic Encryption at Rest Disabled
+    description: SNS topic omits kms_master_key_id for server-side encryption
+    severity: MEDIUM
+    baseline: CIS AWS
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_sns_topic
+    remediation: >-
+      Set kms_master_key_id on aws_sns_topic resources to encrypt published
+      messages at rest using AWS KMS.
+    when:
+      path: kms_master_key_id
+      exists: false
+
+  - id: TF-AWS-025
+    title: RDS Deletion Protection Disabled
+    description: RDS database instance or Aurora cluster disables or omits deletion_protection
+    severity: MEDIUM
+    baseline: CIS AWS
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_db_instance
+      - aws_rds_cluster
+    remediation: >-
+      Set deletion_protection = true on aws_db_instance and aws_rds_cluster
+      resources to prevent accidental database deletion.
+    when:
+      path: deletion_protection
+      is_true: false
+
+  - id: TF-AWS-026
+    title: ECR Repository Allows Mutable Image Tags
+    description: ECR repository uses MUTABLE image tags or omits image_tag_mutability
+    severity: LOW
+    baseline: CIS AWS
+    provider: aws
+    target: resource
+    resource_types:
+      - aws_ecr_repository
+    remediation: >-
+      Set image_tag_mutability = "IMMUTABLE" on aws_ecr_repository resources so
+      published image tags cannot be silently overwritten.
+    when:
+      path: image_tag_mutability
+      not_equals: IMMUTABLE

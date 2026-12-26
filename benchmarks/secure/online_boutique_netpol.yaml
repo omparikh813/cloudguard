@@ -1,0 +1,13 @@
+# Source: Google Cloud Microservices Demo / Online Boutique (https://github.com/GoogleCloudPlatform/microservices-demo)
+# License: Apache-2.0 — Namespace default-deny & app-scoped NetworkPolicies for hardened microservices.
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: boutique-default-deny
+  namespace: boutique
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

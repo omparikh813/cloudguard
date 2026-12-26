@@ -1,0 +1,19 @@
+# Source: Kubernetes Goat (https://github.com/madhuakula/kubernetes-goat)
+# File: scenarios/batch-check/job.yaml (License: MIT)
+# Attributed real-world vulnerable benchmark sample for CloudGuard.
+
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: batch-check-job
+  namespace: default
+spec:
+  template:
+    metadata:
+      labels:
+        app: batch-check
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: batch-check
+          image: madhuakula/k8s-goat-batch-check

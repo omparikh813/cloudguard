@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import fnmatch
 import json
 import re
 from dataclasses import dataclass
@@ -30,7 +32,19 @@ S3_PUBLIC_ACCESS_BLOCK_FLAGS: tuple[str, ...] = (
     "restrict_public_buckets",
 )
 
-SENSITIVE_PORTS: tuple[int, ...] = (22, 3389, 3306, 5432, 6379, 27017)
+SENSITIVE_PORTS: tuple[int, ...] = (
+    22,
+    1433,
+    1521,
+    3306,
+    3389,
+    5432,
+    5900,
+    6379,
+    9200,
+    11211,
+    27017,
+)
 PUBLIC_CIDRS: frozenset[str] = frozenset({"0.0.0.0/0", "::/0"})
 K8S_WORKLOAD_KINDS: frozenset[str] = frozenset(
     {
@@ -52,6 +66,31 @@ _TF_REF_RE = re.compile(
 _JSONENCODE_RE = re.compile(
     r"^\s*(?:\$\{)?\s*jsonencode\((.*)\)\s*\}?\s*$",
     re.DOTALL,
+)
+
+_TOSET_RE = re.compile(
+    r"^\s*(?:\$\{)?\s*toset\((.*)\)\s*\}?\s*$",
+    re.DOTALL,
+)
+
+_PURE_EACH_RE = re.compile(
+    r"^\s*(?:\$\{)?\s*each\.(key|value)(?:\.([a-zA-Z0-9_-]+))?\s*\}?\s*$"
+)
+_INLINE_EACH_RE = re.compile(
+    r"\$\{\s*each\.(key|value)(?:\.([a-zA-Z0-9_-]+))?\s*\}"
+)
+
+_STRONG_ELB_TLS_RE = re.compile(
+    r"(?:TLS[-_]?1[-_.]?[23]|TLS13[-_]?1[-_.]?[23]|FS[-_]?1[-_.]?2)\b",
+    re.IGNORECASE,
+)
+_WEAK_ELB_TLS_RE = re.compile(
+    r"(?:TLS13[-_]?1[-_.]?[01]|TLS[-_]?1[-_.]?[01]|FS[-_]?1[-_.]?[01])\b",
+    re.IGNORECASE,
+)
+_WEAK_CLOUDFRONT_TLS_RE = re.compile(
+    r"^(?:SSLv?3|TLSv1(?:_2016|\.1(?:_2016)?)?)$",
+    re.IGNORECASE,
 )
 
 _HCL2_OPTIONS = (
@@ -120,6 +159,128 @@ def _as_list(value: Any) -> list[Any]:
     return [value]
 
 
+def _parse_static_foreach(raw_for_each: Any) -> list[tuple[Any, Any]] | None:
+    """Parse a static Terraform for_each map, list, or toset([...]) into (key, value) pairs."""
+    if raw_for_each is None:
+        return None
+    val = raw_for_each
+    if isinstance(val, str):
+        match = _TOSET_RE.match(val)
+        if not match:
+            return None
+        inner = match.group(1).strip()
+        try:
+            loaded = (
+                hcl2.loads(f"_ = {inner}", serialization_options=_HCL2_OPTIONS)
+                if _HCL2_OPTIONS is not None
+                else hcl2.loads(f"_ = {inner}")
+            )
+            val = loaded.get("_")
+        except Exception:
+            return None
+    if isinstance(val, dict):
+        return list(val.items())
+    if isinstance(val, list):
+        return [(item, item) for item in val]
+    return None
+
+
+def _substitute_each(obj: Any, each_key: Any, each_val: Any) -> Any:
+    """Substitute each.key, each.value, and each.value.<attr> inside an attribute tree."""
+    if isinstance(obj, dict):
+        return {
+            k: (v if k == "for_each" else _substitute_each(v, each_key, each_val))
+            for k, v in obj.items()
+        }
+    if isinstance(obj, list):
+        return [_substitute_each(item, each_key, each_val) for item in obj]
+    if not isinstance(obj, str):
+        return obj
+
+    pure = _PURE_EACH_RE.match(obj)
+    if pure:
+        kind, attr = pure.group(1), pure.group(2)
+        base = each_key if kind == "key" else each_val
+        if attr is not None:
+            if isinstance(base, dict) and attr in base:
+                return copy.deepcopy(base[attr])
+            return obj
+        return copy.deepcopy(base)
+
+    if "${" in obj:
+        def _replace(match: re.Match[str]) -> str:
+            kind, attr = match.group(1), match.group(2)
+            base = each_key if kind == "key" else each_val
+            if attr is not None:
+                if isinstance(base, dict) and attr in base:
+                    return str(base[attr])
+                return match.group(0)
+            return str(base)
+
+        return _INLINE_EACH_RE.sub(_replace, obj)
+
+    return obj
+
+
+def expand_foreach_entries(rec: ResourceRecord) -> list[dict[str, Any]]:
+    """Expand a resource with a static for_each into per-instance attribute dicts."""
+    pairs = _parse_static_foreach(rec.attributes.get("for_each"))
+    if pairs is None:
+        return [rec.attributes]
+    return [_substitute_each(rec.attributes, k, v) for k, v in pairs]
+
+
+def record_key(rec: ResourceRecord) -> tuple[str, str]:
+    """Unique identifier for a resource record scoped to its file."""
+    return (rec.file_path, rec.resource_id)
+
+
+def build_resource_resolver(
+    targets: list[ResourceRecord],
+    literal_attr: str,
+) -> Callable[[ResourceRecord, str | None, str | None], ResourceRecord | None]:
+    """Build a scoped resolver preferring same file, then same module_dir, then global."""
+    by_file_name: dict[tuple[str, str], ResourceRecord] = {}
+    by_mod_name: dict[tuple[str, str], ResourceRecord] = {}
+    by_name: dict[str, ResourceRecord] = {}
+    by_file_lit: dict[tuple[str, str], ResourceRecord] = {}
+    by_mod_lit: dict[tuple[str, str], ResourceRecord] = {}
+    by_lit: dict[str, ResourceRecord] = {}
+
+    for rec in targets:
+        by_file_name[(rec.file_path, rec.name)] = rec
+        by_mod_name.setdefault((rec.module_dir, rec.name), rec)
+        by_name.setdefault(rec.name, rec)
+        lit = rec.attributes.get(literal_attr)
+        if isinstance(lit, str) and lit:
+            by_file_lit[(rec.file_path, lit)] = rec
+            by_mod_lit.setdefault((rec.module_dir, lit), rec)
+            by_lit.setdefault(lit, rec)
+
+    def _resolve(
+        src: ResourceRecord,
+        ref_name: str | None,
+        literal: str | None,
+    ) -> ResourceRecord | None:
+        if ref_name:
+            hit = (
+                by_file_name.get((src.file_path, ref_name))
+                or by_mod_name.get((src.module_dir, ref_name))
+                or by_name.get(ref_name)
+            )
+            if hit is not None:
+                return hit
+        if literal:
+            return (
+                by_file_lit.get((src.file_path, literal))
+                or by_mod_lit.get((src.module_dir, literal))
+                or by_lit.get(literal)
+            )
+        return None
+
+    return _resolve
+
+
 def check_s3_public_access(records: list[ResourceRecord]) -> list[Finding]:
     """TF-AWS-001: S3 bucket permits public ACLs or lacks a full aws_s3_bucket_public_access_block."""
     rule = _RULE_MAP["TF-AWS-001"]
@@ -129,43 +290,36 @@ def check_s3_public_access(records: list[ResourceRecord]) -> list[Finding]:
         r for r in records if r.resource_type == "aws_s3_bucket_public_access_block"
     ]
 
-    # Map bucket name / literal bucket value to aws_s3_bucket records
-    bucket_by_name: dict[str, ResourceRecord] = {b.name: b for b in buckets}
-    bucket_by_literal: dict[str, ResourceRecord] = {}
-    for b in buckets:
-        literal = b.attributes.get("bucket")
-        if isinstance(literal, str) and literal:
-            bucket_by_literal[literal] = b
-
-    def _resolve_bucket(attr_value: Any) -> ResourceRecord | None:
-        ref_name, literal = _extract_s3_bucket_ref(attr_value)
-        if ref_name and ref_name in bucket_by_name:
-            return bucket_by_name[ref_name]
-        if literal and literal in bucket_by_literal:
-            return bucket_by_literal[literal]
-        return None
+    resolve_bucket = build_resource_resolver(buckets, "bucket")
 
     # Associate aws_s3_bucket_public_access_block and aws_s3_bucket_acl with buckets
-    pab_by_bucket_id: dict[str, list[ResourceRecord]] = {}
+    pab_by_bucket: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for pab in pab_resources:
-        target = _resolve_bucket(pab.attributes.get("bucket"))
-        if target is not None:
-            pab_by_bucket_id.setdefault(target.resource_id, []).append(pab)
+        for entry in expand_foreach_entries(pab):
+            ref_name, literal = _extract_s3_bucket_ref(entry.get("bucket"))
+            target = resolve_bucket(pab, ref_name, literal)
+            if target is not None:
+                pab_by_bucket.setdefault(record_key(target), []).append(entry)
 
-    acl_by_bucket_id: dict[str, list[ResourceRecord]] = {}
-    orphan_public_acls: list[ResourceRecord] = []
+    acl_by_bucket: dict[tuple[str, str], list[tuple[ResourceRecord, dict[str, Any]]]] = {}
+    orphan_public_acls: list[tuple[ResourceRecord, str]] = []
     for acl_rec in acl_resources:
-        target = _resolve_bucket(acl_rec.attributes.get("bucket"))
-        if target is not None:
-            acl_by_bucket_id.setdefault(target.resource_id, []).append(acl_rec)
-        else:
-            acl_val = str(acl_rec.attributes.get("acl", "")).strip().lower()
-            if acl_val in PUBLIC_S3_ACLS:
-                orphan_public_acls.append(acl_rec)
+        for entry in expand_foreach_entries(acl_rec):
+            ref_name, literal = _extract_s3_bucket_ref(entry.get("bucket"))
+            target = resolve_bucket(acl_rec, ref_name, literal)
+            if target is not None:
+                acl_by_bucket.setdefault(record_key(target), []).append(
+                    (acl_rec, entry)
+                )
+            else:
+                acl_val = str(entry.get("acl", "")).strip().lower()
+                if acl_val in PUBLIC_S3_ACLS:
+                    orphan_public_acls.append((acl_rec, acl_val))
 
     findings: list[Finding] = []
 
     for bucket in buckets:
+        bkey = record_key(bucket)
         reasons: list[str] = []
 
         # 1. Check inline acl attribute on aws_s3_bucket
@@ -174,25 +328,25 @@ def check_s3_public_access(records: list[ResourceRecord]) -> list[Finding]:
             reasons.append(f"sets public inline acl='{inline_acl}'")
 
         # 2. Check linked aws_s3_bucket_acl resources
-        for acl_rec in acl_by_bucket_id.get(bucket.resource_id, []):
-            ext_acl = str(acl_rec.attributes.get("acl", "")).strip().lower()
+        for acl_rec, acl_attrs in acl_by_bucket.get(bkey, []):
+            ext_acl = str(acl_attrs.get("acl", "")).strip().lower()
             if ext_acl in PUBLIC_S3_ACLS:
                 reasons.append(
                     f"linked {acl_rec.resource_id} sets public acl='{ext_acl}'"
                 )
 
         # 3. Check linked aws_s3_bucket_public_access_block
-        linked_pabs = pab_by_bucket_id.get(bucket.resource_id, [])
+        linked_pabs = pab_by_bucket.get(bkey, [])
         if not linked_pabs:
             reasons.append("lacks an associated aws_s3_bucket_public_access_block")
         else:
             has_full_block = False
             missing_report: list[str] = []
-            for pab in linked_pabs:
+            for pab_attrs in linked_pabs:
                 missing = [
                     flag
                     for flag in S3_PUBLIC_ACCESS_BLOCK_FLAGS
-                    if not _as_bool(pab.attributes.get(flag))
+                    if not _as_bool(pab_attrs.get(flag))
                 ]
                 if not missing:
                     has_full_block = True
@@ -223,8 +377,11 @@ def check_s3_public_access(records: list[ResourceRecord]) -> list[Finding]:
                 )
             )
 
-    for acl_rec in orphan_public_acls:
-        ext_acl = str(acl_rec.attributes.get("acl", "")).strip().lower()
+    seen_orphan_ids: set[str] = set()
+    for acl_rec, ext_acl in orphan_public_acls:
+        if acl_rec.resource_id in seen_orphan_ids:
+            continue
+        seen_orphan_ids.add(acl_rec.resource_id)
         findings.append(
             Finding(
                 rule_id=rule.id,
@@ -757,24 +914,19 @@ def check_vpc_flow_logs(records: list[ResourceRecord]) -> list[Finding]:
         return []
 
     flow_logs = [r for r in records if r.resource_type == "aws_flow_log"]
-    vpc_by_name: dict[str, ResourceRecord] = {v.name: v for v in vpcs}
-    vpc_by_id: dict[str, ResourceRecord] = {}
-    for v in vpcs:
-        vid = v.attributes.get("id")
-        if isinstance(vid, str) and vid:
-            vpc_by_id[vid] = v
+    resolve_vpc = build_resource_resolver(vpcs, "id")
 
-    covered_vpc_ids: set[str] = set()
+    covered_vpcs: set[tuple[str, str]] = set()
     for fl in flow_logs:
-        ref_name, literal = _extract_vpc_ref(fl.attributes.get("vpc_id"))
-        if ref_name and ref_name in vpc_by_name:
-            covered_vpc_ids.add(vpc_by_name[ref_name].resource_id)
-        elif literal and literal in vpc_by_id:
-            covered_vpc_ids.add(vpc_by_id[literal].resource_id)
+        for entry in expand_foreach_entries(fl):
+            ref_name, literal = _extract_vpc_ref(entry.get("vpc_id"))
+            target = resolve_vpc(fl, ref_name, literal)
+            if target is not None:
+                covered_vpcs.add(record_key(target))
 
     findings: list[Finding] = []
     for vpc in vpcs:
-        if vpc.resource_id not in covered_vpc_ids:
+        if record_key(vpc) not in covered_vpcs:
             findings.append(
                 Finding(
                     rule_id=rule.id,
@@ -804,46 +956,37 @@ def check_s3_versioning_and_logging(records: list[ResourceRecord]) -> list[Findi
 
     ver_resources = [r for r in records if r.resource_type == "aws_s3_bucket_versioning"]
     log_resources = [r for r in records if r.resource_type == "aws_s3_bucket_logging"]
+    resolve_bucket = build_resource_resolver(buckets, "bucket")
 
-    bucket_by_name: dict[str, ResourceRecord] = {b.name: b for b in buckets}
-    bucket_by_literal: dict[str, ResourceRecord] = {}
-    for b in buckets:
-        lit = b.attributes.get("bucket")
-        if isinstance(lit, str) and lit:
-            bucket_by_literal[lit] = b
-
-    def _resolve_bucket(attr_value: Any) -> ResourceRecord | None:
-        ref_name, literal = _extract_s3_bucket_ref(attr_value)
-        if ref_name and ref_name in bucket_by_name:
-            return bucket_by_name[ref_name]
-        if literal and literal in bucket_by_literal:
-            return bucket_by_literal[literal]
-        return None
-
-    versioned_bucket_ids: set[str] = set()
+    versioned_buckets: set[tuple[str, str]] = set()
     for vrec in ver_resources:
-        target = _resolve_bucket(vrec.attributes.get("bucket"))
-        if target is None:
-            continue
-        for cfg in _as_list(vrec.attributes.get("versioning_configuration")):
-            if (
-                isinstance(cfg, dict)
-                and str(cfg.get("status", "")).strip().lower() == "enabled"
-            ):
-                versioned_bucket_ids.add(target.resource_id)
-                break
+        for entry in expand_foreach_entries(vrec):
+            ref_name, literal = _extract_s3_bucket_ref(entry.get("bucket"))
+            target = resolve_bucket(vrec, ref_name, literal)
+            if target is None:
+                continue
+            for cfg in _as_list(entry.get("versioning_configuration")):
+                if (
+                    isinstance(cfg, dict)
+                    and str(cfg.get("status", "")).strip().lower() == "enabled"
+                ):
+                    versioned_buckets.add(record_key(target))
+                    break
 
-    logged_bucket_ids: set[str] = set()
+    logged_buckets: set[tuple[str, str]] = set()
     for lrec in log_resources:
-        target = _resolve_bucket(lrec.attributes.get("bucket"))
-        if target is None:
-            continue
-        tb = lrec.attributes.get("target_bucket")
-        if isinstance(tb, str) and tb.strip():
-            logged_bucket_ids.add(target.resource_id)
+        for entry in expand_foreach_entries(lrec):
+            ref_name, literal = _extract_s3_bucket_ref(entry.get("bucket"))
+            target = resolve_bucket(lrec, ref_name, literal)
+            if target is None:
+                continue
+            tb = entry.get("target_bucket")
+            if isinstance(tb, str) and tb.strip():
+                logged_buckets.add(record_key(target))
 
     findings: list[Finding] = []
     for bucket in buckets:
+        bkey = record_key(bucket)
         has_inline_ver = any(
             isinstance(v, dict) and _as_bool(v.get("enabled"))
             for v in _as_list(bucket.attributes.get("versioning"))
@@ -855,8 +998,8 @@ def check_s3_versioning_and_logging(records: list[ResourceRecord]) -> list[Findi
             for lg in _as_list(bucket.attributes.get("logging"))
         )
 
-        has_versioning = has_inline_ver or (bucket.resource_id in versioned_bucket_ids)
-        has_logging = has_inline_log or (bucket.resource_id in logged_bucket_ids)
+        has_versioning = has_inline_ver or (bkey in versioned_buckets)
+        has_logging = has_inline_log or (bkey in logged_buckets)
 
         missing: list[str] = []
         if not has_versioning:
@@ -886,6 +1029,221 @@ def check_s3_versioning_and_logging(records: list[ResourceRecord]) -> list[Findi
     return findings
 
 
+def check_cloudfront_http_allowed(records: list[ResourceRecord]) -> list[Finding]:
+    """TF-AWS-020: CloudFront distribution allows unencrypted HTTP viewer requests."""
+    rule = _RULE_MAP["TF-AWS-020"]
+    findings: list[Finding] = []
+
+    for rec in records:
+        if rec.resource_type != "aws_cloudfront_distribution":
+            continue
+        insecure_behaviors: list[str] = []
+
+        for block in _as_list(rec.attributes.get("default_cache_behavior")):
+            if not isinstance(block, dict):
+                continue
+            policy = str(block.get("viewer_protocol_policy", "")).strip().lower()
+            if policy == "allow-all":
+                insecure_behaviors.append("default_cache_behavior")
+
+        for idx, block in enumerate(_as_list(rec.attributes.get("ordered_cache_behavior"))):
+            if not isinstance(block, dict):
+                continue
+            policy = str(block.get("viewer_protocol_policy", "")).strip().lower()
+            if policy == "allow-all":
+                pattern = block.get("path_pattern")
+                label = (
+                    f"ordered_cache_behavior[{pattern}]"
+                    if isinstance(pattern, str) and pattern
+                    else f"ordered_cache_behavior[{idx}]"
+                )
+                insecure_behaviors.append(label)
+
+        if insecure_behaviors:
+            findings.append(
+                Finding(
+                    rule_id=rule.id,
+                    title=rule.title,
+                    description=rule.description,
+                    severity=rule.severity,
+                    baseline=rule.baseline,
+                    provider=rule.provider,
+                    resource_type=rec.resource_type,
+                    resource_name=rec.name,
+                    resource_id=rec.resource_id,
+                    file_path=rec.file_path,
+                    line=rec.line,
+                    remediation=rule.remediation,
+                    details=(
+                        "viewer_protocol_policy = \"allow-all\" in: "
+                        + ", ".join(insecure_behaviors)
+                    ),
+                )
+            )
+
+    return findings
+
+
+def _is_strong_elb_ssl_policy(policy: str) -> bool:
+    """Return True if an AWS ELB/ALB/NLB ssl_policy enforces TLS 1.2 or higher."""
+    cleaned = policy.strip()
+    if not cleaned:
+        return False
+    if _WEAK_ELB_TLS_RE.search(cleaned):
+        return False
+    return _STRONG_ELB_TLS_RE.search(cleaned) is not None
+
+
+def check_weak_tls_policy(records: list[ResourceRecord]) -> list[Finding]:
+    """TF-AWS-021: TLS/HTTPS endpoint permits outdated TLS 1.0 or TLS 1.1 protocols."""
+    rule = _RULE_MAP["TF-AWS-021"]
+    findings: list[Finding] = []
+
+    for rec in records:
+        reason: str | None = None
+
+        if rec.resource_type in {"aws_lb_listener", "aws_alb_listener"}:
+            protocol = str(rec.attributes.get("protocol", "")).strip().upper()
+            if protocol not in {"HTTPS", "TLS"}:
+                continue
+            raw_policy = rec.attributes.get("ssl_policy")
+            policy = str(raw_policy).strip() if isinstance(raw_policy, str) else ""
+            if not policy:
+                reason = (
+                    f"{protocol} listener omits ssl_policy "
+                    "(defaults to ELBSecurityPolicy-2016-08 allowing TLS 1.0/1.1)"
+                )
+            elif not _is_strong_elb_ssl_policy(policy):
+                reason = f"listener ssl_policy '{policy}' allows TLS 1.0 or TLS 1.1"
+
+        elif rec.resource_type == "aws_api_gateway_domain_name":
+            raw_policy = rec.attributes.get("security_policy")
+            policy = str(raw_policy).strip().upper() if isinstance(raw_policy, str) else ""
+            if not policy:
+                reason = (
+                    "API Gateway domain omits security_policy "
+                    "(defaults to TLS_1_0)"
+                )
+            elif policy == "TLS_1_0":
+                reason = "API Gateway domain sets security_policy = 'TLS_1_0'"
+
+        elif rec.resource_type == "aws_cloudfront_distribution":
+            for cert in _as_list(rec.attributes.get("viewer_certificate")):
+                if not isinstance(cert, dict):
+                    continue
+                raw_min = cert.get("minimum_protocol_version")
+                if isinstance(raw_min, str) and raw_min.strip():
+                    if _WEAK_CLOUDFRONT_TLS_RE.match(raw_min.strip()):
+                        reason = (
+                            "CloudFront viewer_certificate sets outdated "
+                            f"minimum_protocol_version = '{raw_min.strip()}'"
+                        )
+                        break
+
+        elif rec.resource_type in {"aws_opensearch_domain", "aws_elasticsearch_domain"}:
+            for opts in _as_list(rec.attributes.get("domain_endpoint_options")):
+                if not isinstance(opts, dict):
+                    continue
+                raw_policy = opts.get("tls_security_policy")
+                if isinstance(raw_policy, str) and "TLS-1-0" in raw_policy.upper():
+                    reason = (
+                        "domain_endpoint_options sets outdated "
+                        f"tls_security_policy = '{raw_policy.strip()}'"
+                    )
+                    break
+
+        if reason:
+            findings.append(
+                Finding(
+                    rule_id=rule.id,
+                    title=rule.title,
+                    description=rule.description,
+                    severity=rule.severity,
+                    baseline=rule.baseline,
+                    provider=rule.provider,
+                    resource_type=rec.resource_type,
+                    resource_name=rec.name,
+                    resource_id=rec.resource_id,
+                    file_path=rec.file_path,
+                    line=rec.line,
+                    remediation=rule.remediation,
+                    details=reason,
+                )
+            )
+
+    return findings
+
+
+def _registry_scan_patterns(records: list[ResourceRecord]) -> list[str]:
+    """Collect active repository filter patterns from aws_ecr_registry_scanning_configuration."""
+    patterns: list[str] = []
+    for rec in records:
+        if rec.resource_type != "aws_ecr_registry_scanning_configuration":
+            continue
+        for rule_block in _as_list(rec.attributes.get("rule")):
+            if not isinstance(rule_block, dict):
+                continue
+            freq = str(rule_block.get("scan_frequency", "")).strip().upper()
+            if freq not in {"SCAN_ON_PUSH", "CONTINUOUS_SCAN"}:
+                continue
+            for rfilter in _as_list(rule_block.get("repository_filter")):
+                if not isinstance(rfilter, dict):
+                    continue
+                pat = rfilter.get("filter")
+                if isinstance(pat, str) and pat.strip():
+                    patterns.append(pat.strip())
+    return patterns
+
+
+def check_ecr_scan_on_push(records: list[ResourceRecord]) -> list[Finding]:
+    """TF-AWS-024: ECR repository disables scan_on_push without registry-level scanning."""
+    rule = _RULE_MAP["TF-AWS-024"]
+    repos = [r for r in records if r.resource_type == "aws_ecr_repository"]
+    if not repos:
+        return []
+
+    registry_patterns = _registry_scan_patterns(records)
+    findings: list[Finding] = []
+
+    for repo in repos:
+        has_repo_scan = any(
+            isinstance(cfg, dict) and _as_bool(cfg.get("scan_on_push"))
+            for cfg in _as_list(repo.attributes.get("image_scanning_configuration"))
+        )
+        if has_repo_scan:
+            continue
+
+        repo_name = str(repo.attributes.get("name") or repo.name)
+        covered_by_registry = any(
+            pat == "*" or fnmatch.fnmatch(repo_name, pat) for pat in registry_patterns
+        )
+        if covered_by_registry:
+            continue
+
+        findings.append(
+            Finding(
+                rule_id=rule.id,
+                title=rule.title,
+                description=rule.description,
+                severity=rule.severity,
+                baseline=rule.baseline,
+                provider=rule.provider,
+                resource_type=repo.resource_type,
+                resource_name=repo.name,
+                resource_id=repo.resource_id,
+                file_path=repo.file_path,
+                line=repo.line,
+                remediation=rule.remediation,
+                details=(
+                    "image_scanning_configuration.scan_on_push is disabled or omitted "
+                    "and no aws_ecr_registry_scanning_configuration rule covers this repository"
+                ),
+            )
+        )
+
+    return findings
+
+
 PYTHON_RULES: list[PythonRule] = [
     PythonRule(
         id="TF-AWS-001",
@@ -908,8 +1266,8 @@ PYTHON_RULES: list[PythonRule] = [
         id="TF-AWS-003",
         title="Security Group Exposes Sensitive Ports to Public Internet",
         description=(
-            "Security group exposes 0.0.0.0/0 or ::/0 on sensitive ports "
-            "(22, 3389, 3306, 5432, 6379, 27017)"
+            "Security group exposes 0.0.0.0/0 or ::/0 on sensitive administrative "
+            "or database ports (22, 1433, 1521, 3306, 3389, 5432, 5900, 6379, 9200, 11211, 27017)"
         ),
         severity="HIGH",
         baseline="CIS AWS",
@@ -991,6 +1349,54 @@ PYTHON_RULES: list[PythonRule] = [
             "and access logging (aws_s3_bucket_logging with target_bucket) on S3 buckets."
         ),
         fn=check_s3_versioning_and_logging,
+    ),
+    PythonRule(
+        id="TF-AWS-020",
+        title="CloudFront Distribution Allows Unencrypted HTTP Traffic",
+        description=(
+            "CloudFront distribution sets viewer_protocol_policy = \"allow-all\" "
+            "on its default or an ordered cache behavior"
+        ),
+        severity="MEDIUM",
+        baseline="AWS Guide",
+        provider="aws",
+        remediation=(
+            "Set viewer_protocol_policy to \"redirect-to-https\" or \"https-only\" "
+            "in default_cache_behavior and every ordered_cache_behavior block."
+        ),
+        fn=check_cloudfront_http_allowed,
+    ),
+    PythonRule(
+        id="TF-AWS-021",
+        title="Outdated or Weak TLS/SSL Security Policy",
+        description=(
+            "HTTPS/TLS load balancer listener, API Gateway domain, CloudFront distribution, "
+            "or OpenSearch domain allows outdated TLS 1.0 or TLS 1.1 protocols"
+        ),
+        severity="HIGH",
+        baseline="CIS AWS",
+        provider="aws",
+        remediation=(
+            "Configure a TLS 1.2+ security policy (such as ELBSecurityPolicy-TLS13-1-2-2021-06 "
+            "for ALB/NLB, TLS_1_2 for API Gateway, or TLSv1.2_2021 for CloudFront)."
+        ),
+        fn=check_weak_tls_policy,
+    ),
+    PythonRule(
+        id="TF-AWS-024",
+        title="ECR Repository Image Scanning Disabled",
+        description=(
+            "ECR repository disables or omits scan_on_push without a covering "
+            "aws_ecr_registry_scanning_configuration rule"
+        ),
+        severity="MEDIUM",
+        baseline="AWS Guide",
+        provider="aws",
+        remediation=(
+            "Set image_scanning_configuration.scan_on_push = true on aws_ecr_repository "
+            "or enable registry-level scanning via aws_ecr_registry_scanning_configuration."
+        ),
+        fn=check_ecr_scan_on_push,
     ),
     PythonRule(
         id="K8S-010",

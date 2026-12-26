@@ -15,7 +15,14 @@ from typing import Any
 import hcl2
 import yaml
 
-from cloudguard.checks import PYTHON_RULES, PythonRule, _extract_s3_bucket_ref
+from cloudguard.checks import (
+    PYTHON_RULES,
+    PythonRule,
+    _extract_s3_bucket_ref,
+    build_resource_resolver,
+    expand_foreach_entries,
+    record_key,
+)
 from cloudguard.reporting import (
     SEVERITY_ORDER,
     Finding,
@@ -108,6 +115,13 @@ _SAFE_SECRET_KEYS: frozenset[str] = frozenset(
         "sse_algorithm",
         "parameter_group_name",
         "secret_string_wo_version",
+        "creation_token",
+        "idempotency_token",
+        "client_token",
+        "hash_key",
+        "range_key",
+        "sort_key",
+        "partition_key",
     }
 )
 
@@ -115,6 +129,7 @@ _TF_REFERENCE_PREFIXES: tuple[str, ...] = (
     "${",
     "var.",
     "local.",
+    "each.",
     "data.",
     "module.",
     "aws_",
@@ -1274,6 +1289,7 @@ def _iam_doc_record_to_policy_dict(doc_rec: ResourceRecord) -> dict[str, Any]:
                 "Action": _normalize_str_list(stmt.get("actions")),
                 "Resource": _normalize_str_list(stmt.get("resources")),
                 "Principal": stmt.get("principals"),
+                "Condition": stmt.get("condition"),
             }
         )
     return {"Version": "2012-10-17", "Statement": statements}
@@ -1282,11 +1298,13 @@ def _iam_doc_record_to_policy_dict(doc_rec: ResourceRecord) -> dict[str, Any]:
 def _enrich_terraform_records(records: list[ResourceRecord]) -> None:
     """Attach cross-resource enrichments: S3 SSE status and data.aws_iam_policy_document links."""
     # 1. Resolve `policy = data.aws_iam_policy_document.<name>.json` on IAM resources
+    iam_docs_by_file_name: dict[tuple[str, str], ResourceRecord] = {}
     iam_docs_by_mod_name: dict[tuple[str, str], ResourceRecord] = {}
     iam_docs_by_name: dict[str, ResourceRecord] = {}
     for rec in records:
         if rec.resource_type == "data.aws_iam_policy_document":
-            iam_docs_by_mod_name[(rec.module_dir, rec.name)] = rec
+            iam_docs_by_file_name[(rec.file_path, rec.name)] = rec
+            iam_docs_by_mod_name.setdefault((rec.module_dir, rec.name), rec)
             iam_docs_by_name.setdefault(rec.name, rec)
 
     if iam_docs_by_name:
@@ -1296,6 +1314,9 @@ def _enrich_terraform_records(records: list[ResourceRecord]) -> None:
             "aws_iam_role_policy",
             "aws_iam_user_policy",
             "aws_iam_group_policy",
+            "aws_s3_bucket_policy",
+            "aws_sqs_queue_policy",
+            "aws_sns_topic_policy",
         }
         for rec in records:
             if rec.resource_type not in iam_types:
@@ -1308,13 +1329,15 @@ def _enrich_terraform_records(records: list[ResourceRecord]) -> None:
                 if not match:
                     continue
                 doc_name = match.group(1)
-                target_doc = iam_docs_by_mod_name.get(
-                    (rec.module_dir, doc_name)
-                ) or iam_docs_by_name.get(doc_name)
+                target_doc = (
+                    iam_docs_by_file_name.get((rec.file_path, doc_name))
+                    or iam_docs_by_mod_name.get((rec.module_dir, doc_name))
+                    or iam_docs_by_name.get(doc_name)
+                )
                 if target_doc is not None:
                     rec.attributes[field_name] = _iam_doc_record_to_policy_dict(target_doc)
 
-    # 2. Link S3 server-side encryption configurations across resources/files
+    # 2. Link S3 server-side encryption configurations across resources/files (including for_each)
     buckets = [r for r in records if r.resource_type == "aws_s3_bucket"]
     if buckets:
         sse_resources = [
@@ -1322,28 +1345,19 @@ def _enrich_terraform_records(records: list[ResourceRecord]) -> None:
             for r in records
             if r.resource_type == "aws_s3_bucket_server_side_encryption_configuration"
         ]
-        bucket_by_name: dict[str, ResourceRecord] = {b.name: b for b in buckets}
-        bucket_by_literal: dict[str, ResourceRecord] = {}
-        for b in buckets:
-            lit = b.attributes.get("bucket")
-            if isinstance(lit, str) and lit:
-                bucket_by_literal[lit] = b
+        resolve_bucket = build_resource_resolver(buckets, "bucket")
 
-        encrypted_bucket_ids: set[str] = set()
+        encrypted_buckets: set[tuple[str, str]] = set()
         for sse in sse_resources:
-            ref_name, literal = _extract_s3_bucket_ref(sse.attributes.get("bucket"))
-            target = None
-            if ref_name and ref_name in bucket_by_name:
-                target = bucket_by_name[ref_name]
-            elif literal and literal in bucket_by_literal:
-                target = bucket_by_literal[literal]
-            if target is not None:
-                if sse.attributes.get("rule"):
-                    encrypted_bucket_ids.add(target.resource_id)
+            for entry in expand_foreach_entries(sse):
+                ref_name, literal = _extract_s3_bucket_ref(entry.get("bucket"))
+                target = resolve_bucket(sse, ref_name, literal)
+                if target is not None and entry.get("rule"):
+                    encrypted_buckets.add(record_key(target))
 
         for bucket in buckets:
             inline_sse = bucket.attributes.get("server_side_encryption_configuration")
-            has_sse = bool(inline_sse) or (bucket.resource_id in encrypted_bucket_ids)
+            has_sse = bool(inline_sse) or (record_key(bucket) in encrypted_buckets)
             bucket.attributes["_has_server_side_encryption"] = has_sse
 
     # 3. Inspect EC2 root_block_device and ebs_block_device encryption across all blocks
@@ -1638,6 +1652,40 @@ def _normalize_str_list(value: Any) -> list[str]:
     return [str(value)]
 
 
+def _has_wildcard_principal(principal: Any) -> bool:
+    """Return True if an IAM Principal grants access to '*' or {'AWS': '*'}."""
+    if principal is None:
+        return False
+    if isinstance(principal, str):
+        return principal.strip() == "*"
+    if isinstance(principal, list):
+        return any(_has_wildcard_principal(item) for item in principal)
+    if isinstance(principal, dict):
+        # data.aws_iam_policy_document `principals` block shape: {type = "...", identifiers = [...]}
+        if "identifiers" in principal:
+            ptype = str(principal.get("type") or "").strip().upper()
+            if ptype in {"", "*", "AWS"}:
+                return any(
+                    item.strip() == "*"
+                    for item in _normalize_str_list(principal.get("identifiers"))
+                )
+            return False
+        for key, val in principal.items():
+            if str(key).strip().upper() in {"AWS", "*"}:
+                if any(item.strip() == "*" for item in _normalize_str_list(val)):
+                    return True
+    return False
+
+
+def _has_iam_condition(raw_cond: Any) -> bool:
+    """Return True if an IAM statement includes a non-empty Condition block."""
+    if isinstance(raw_cond, dict):
+        return len(raw_cond) > 0
+    if isinstance(raw_cond, list):
+        return any(isinstance(c, dict) and len(c) > 0 for c in raw_cond)
+    return False
+
+
 def _extract_iam_statements(record: ResourceRecord) -> list[dict[str, Any]]:
     """Extract normalized IAM statements from Terraform IAM resources and data sources."""
     statements: list[dict[str, Any]] = []
@@ -1649,12 +1697,16 @@ def _extract_iam_statements(record: ResourceRecord) -> list[dict[str, Any]]:
         for stmt in raw_stmts:
             if not isinstance(stmt, dict):
                 continue
+            principal = stmt.get("principals")
+            condition = stmt.get("condition")
             statements.append(
                 {
                     "Effect": str(stmt.get("effect") or "Allow"),
                     "Action": _normalize_str_list(stmt.get("actions")),
                     "Resource": _normalize_str_list(stmt.get("resources")),
-                    "Principal": stmt.get("principals"),
+                    "Principal": principal,
+                    "is_wildcard_principal": _has_wildcard_principal(principal),
+                    "has_condition": _has_iam_condition(condition),
                     "source_field": "statement",
                 }
             )
@@ -1673,6 +1725,8 @@ def _extract_iam_statements(record: ResourceRecord) -> list[dict[str, Any]]:
         for stmt in raw_stmts:
             if not isinstance(stmt, dict):
                 continue
+            principal = stmt.get("Principal") or stmt.get("principal")
+            condition = stmt.get("Condition") or stmt.get("condition")
             statements.append(
                 {
                     "Effect": str(stmt.get("Effect") or stmt.get("effect") or "Allow"),
@@ -1680,7 +1734,9 @@ def _extract_iam_statements(record: ResourceRecord) -> list[dict[str, Any]]:
                     "Resource": _normalize_str_list(
                         stmt.get("Resource") or stmt.get("resource")
                     ),
-                    "Principal": stmt.get("Principal") or stmt.get("principal"),
+                    "Principal": principal,
+                    "is_wildcard_principal": _has_wildcard_principal(principal),
+                    "has_condition": _has_iam_condition(condition),
                     "source_field": field_name,
                 }
             )
@@ -2026,6 +2082,8 @@ def _evaluate_yaml_rule(
                         wildcards.append('Action="*"')
                     if "*" in stmt.get("Resource", []):
                         wildcards.append('Resource="*"')
+                    if stmt.get("is_wildcard_principal") and not stmt.get("has_condition"):
+                        wildcards.append('Principal="*" without Condition')
                     field_src = stmt.get("source_field", "policy")
                     matched_reasons.append(
                         f"{field_src} allows {', '.join(wildcards) or 'wildcard permissions'}"

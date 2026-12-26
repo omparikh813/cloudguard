@@ -1,0 +1,37 @@
+# Source: Kubernetes Security Reference Patterns (https://github.com/kubernetes/website)
+# Unhardened node diagnostic Pod mounting sensitive host paths & containerd socket.
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: node-debug-pod
+  namespace: ops-debug
+  labels:
+    app: node-debug
+spec:
+  hostPID: true
+  volumes:
+    - name: host-sys
+      hostPath:
+        path: /sys
+    - name: runtime-sock
+      hostPath:
+        path: /run/containerd/containerd.sock
+  containers:
+    - name: debugger
+      image: busybox:1.36.1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 100m
+          memory: 128Mi

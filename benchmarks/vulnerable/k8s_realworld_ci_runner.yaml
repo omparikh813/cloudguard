@@ -1,0 +1,58 @@
+# Source: Real-World Kubernetes CI Build Runner Misconfiguration Pattern
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ci-dind-runner
+  namespace: ci-runners
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: ci-runner
+  template:
+    metadata:
+      labels:
+        app: ci-runner
+    spec:
+      volumes:
+        - name: crio-sock
+          hostPath:
+            path: /var/run/crio/crio.sock
+      initContainers:
+        - name: setup-runner
+          image: alpine:latest
+          securityContext:
+            privileged: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+      containers:
+        - name: runner
+          image: gitlab/gitlab-runner:v17.0.0
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi

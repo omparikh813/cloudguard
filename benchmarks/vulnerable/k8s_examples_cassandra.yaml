@@ -1,0 +1,31 @@
+# Source: Kubernetes Official Examples (https://github.com/kubernetes/examples)
+# File: staging/cassandra/cassandra-statefulset.yaml (License: Apache-2.0)
+
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cassandra
+  namespace: datastores
+spec:
+  serviceName: cassandra
+  replicas: 3
+  selector:
+    matchLabels:
+      app: cassandra
+  template:
+    metadata:
+      labels:
+        app: cassandra
+    spec:
+      containers:
+        - name: cassandra
+          image: gcr.io/google-samples/cassandra:v13
+          resources:
+            limits:
+              cpu: "500m"
+              memory: 1Gi
+            requests:
+              cpu: "500m"
+              memory: 1Gi
+          ports:
+            - containerPort: 7000

@@ -1,16 +1,23 @@
 {
   "schema_version": "1.0",
-  "description": "Ground-truth manifest mapping 29 vulnerable, hardened, and adversarial AWS Terraform and Kubernetes configuration files to expected CloudGuard findings across the 28 built-in rules.",
+  "description": "Ground-truth manifest mapping 93 real-world vulnerable, hardened, and static-analysis edge-case AWS Terraform and Kubernetes configuration files to expected CloudGuard findings across the 37 built-in default rules.",
   "sources": [
     {
       "name": "Bridgecrew TerraGoat",
       "url": "https://github.com/bridgecrewio/terragoat",
       "license": "Apache-2.0",
       "files": [
-        "vulnerable/terragoat_s3.tf",
-        "vulnerable/terragoat_ec2.tf",
         "vulnerable/terragoat_db_app.tf",
-        "vulnerable/terragoat_kms.tf"
+        "vulnerable/terragoat_ec2.tf",
+        "vulnerable/terragoat_ecr.tf",
+        "vulnerable/terragoat_eks.tf",
+        "vulnerable/terragoat_es.tf",
+        "vulnerable/terragoat_iam.tf",
+        "vulnerable/terragoat_kms.tf",
+        "vulnerable/terragoat_lambda.tf",
+        "vulnerable/terragoat_neptune.tf",
+        "vulnerable/terragoat_rds.tf",
+        "vulnerable/terragoat_s3.tf"
       ]
     },
     {
@@ -18,173 +25,1779 @@
       "url": "https://github.com/madhuakula/kubernetes-goat",
       "license": "MIT",
       "files": [
+        "vulnerable/k8s_goat_batch_check.yaml",
+        "vulnerable/k8s_goat_build_code.yaml",
+        "vulnerable/k8s_goat_cache_store.yaml",
         "vulnerable/k8s_goat_docker_bench.yaml",
         "vulnerable/k8s_goat_health_check.yaml",
+        "vulnerable/k8s_goat_hunger_check.yaml",
+        "vulnerable/k8s_goat_insecure_rbac.yaml",
+        "vulnerable/k8s_goat_internal_proxy.yaml",
+        "vulnerable/k8s_goat_poor_registry.yaml",
         "vulnerable/k8s_goat_system_monitor.yaml"
       ]
     },
     {
-      "name": "CloudGuard Curated & Adversarial Fixtures",
-      "license": "Project",
+      "name": "Rhino Security Labs CloudGoat",
+      "url": "https://github.com/RhinoSecurityLabs/cloudgoat",
+      "license": "BSD-3-Clause",
       "files": [
-        "vulnerable/custom_aws_infra.tf",
-        "vulnerable/custom_secrets.tfvars",
-        "vulnerable/custom_aws_iam_and_network.tf",
-        "vulnerable/custom_aws_storage_and_logging.tf",
+        "vulnerable/cloudgoat_cloud_breach_s3.tf",
+        "vulnerable/cloudgoat_ec2_ssrf.tf",
+        "vulnerable/cloudgoat_ecs_efs_attack.tf",
+        "vulnerable/cloudgoat_iam_privesc.tf",
+        "vulnerable/cloudgoat_lambda_privesc.tf",
+        "vulnerable/cloudgoat_rce_web_app.tf"
+      ]
+    },
+    {
+      "name": "Google Cloud Microservices Demo (Online Boutique)",
+      "url": "https://github.com/GoogleCloudPlatform/microservices-demo",
+      "license": "Apache-2.0",
+      "files": [
+        "secure/online_boutique_adservice.yaml",
+        "secure/online_boutique_cartservice.yaml",
+        "secure/online_boutique_checkoutservice.yaml",
+        "secure/online_boutique_currencyservice.yaml",
+        "secure/online_boutique_emailservice.yaml",
+        "secure/online_boutique_frontend.yaml",
+        "secure/online_boutique_netpol.yaml",
+        "secure/online_boutique_paymentservice.yaml",
+        "secure/online_boutique_productcatalogservice.yaml",
+        "secure/online_boutique_shippingservice.yaml"
+      ]
+    },
+    {
+      "name": "Kubernetes Official Examples & Pod Security Standards",
+      "url": "https://github.com/kubernetes/examples",
+      "license": "Apache-2.0",
+      "files": [
+        "vulnerable/k8s_examples_cassandra.yaml",
+        "vulnerable/k8s_examples_guestbook_frontend.yaml",
+        "vulnerable/k8s_examples_guestbook_redis.yaml",
+        "vulnerable/k8s_examples_hostpath_debug.yaml",
+        "vulnerable/k8s_examples_mysql.yaml",
+        "vulnerable/k8s_examples_wordpress.yaml",
+        "secure/k8s_least_privilege_rbac.yaml",
+        "secure/k8s_pss_restricted_deployment.yaml",
+        "secure/k8s_pss_restricted_job.yaml",
+        "secure/k8s_pss_restricted_pod.yaml"
+      ]
+    },
+    {
+      "name": "Terraform AWS Modules, Trivy/Checkov Patterns & CloudGuard Edge-Case Fixtures",
+      "url": "https://github.com/terraform-aws-modules",
+      "license": "Apache-2.0 / Project",
+      "files": [
+        "vulnerable/aws_realworld_analytics_warehouse.tf",
+        "vulnerable/aws_realworld_aurora_ha.tf",
+        "vulnerable/aws_realworld_caching_tier.tf",
+        "vulnerable/aws_realworld_cdn_static_site.tf",
+        "vulnerable/aws_realworld_container_platform.tf",
+        "vulnerable/aws_realworld_foreach_partial.tf",
+        "vulnerable/aws_realworld_messaging_pipeline.tf",
+        "vulnerable/aws_realworld_serverless_api.tf",
+        "vulnerable/aws_realworld_static_analysis_edge.tf",
+        "vulnerable/aws_realworld_terraform_plan.json",
+        "vulnerable/aws_realworld_tfjson_infra.tf.json",
         "vulnerable/custom_aws_dynamic_sg.tf",
+        "vulnerable/custom_aws_iam_and_network.tf",
+        "vulnerable/custom_aws_infra.tf",
         "vulnerable/custom_aws_module_call.tf",
-        "vulnerable/modules/bastion_sg/main.tf",
-        "vulnerable/insecure_sample.tf",
-        "vulnerable/custom_k8s_rbac.yaml",
+        "vulnerable/custom_aws_storage_and_logging.tf",
         "vulnerable/custom_k8s_cronjob_and_statefulset.yaml",
         "vulnerable/custom_k8s_partial_netpol.yaml",
-        "secure/variables.tf",
-        "secure/terraform.tfvars",
+        "vulnerable/custom_k8s_rbac.yaml",
+        "vulnerable/custom_secrets.tfvars",
+        "vulnerable/insecure_sample.tf",
+        "vulnerable/insecure_sample_30.tf",
+        "vulnerable/k8s_realworld_ci_runner.yaml",
+        "vulnerable/k8s_realworld_ingress_controller.yaml",
+        "vulnerable/k8s_realworld_rbac_audit.yaml",
+        "vulnerable/modules/bastion_sg/main.tf",
+        "secure/aws_prod_cache_efs_opensearch.tf",
+        "secure/aws_prod_edge_cloudfront_alb.tf",
+        "secure/aws_prod_eks_ecs_ecr.tf",
+        "secure/aws_prod_rds_aurora_redshift.tf",
+        "secure/aws_prod_s3_kms_cloudtrail.tf",
+        "secure/aws_prod_serverless_messaging.tf",
+        "secure/aws_prod_tfjson_hardened.tf.json",
+        "secure/aws_prod_vpc_and_sg.tf",
         "secure/hardened_aws.tf",
+        "secure/hardened_aws_account_ebs_encryption.tf",
+        "secure/hardened_aws_conditional_disabled.tf",
         "secure/hardened_aws_iam.tf",
         "secure/hardened_aws_network.tf",
-        "secure/hardened_aws_storage_and_compute.tf",
         "secure/hardened_aws_services.tf",
-        "secure/hardened_aws_account_ebs_encryption.tf",
+        "secure/hardened_aws_storage_and_compute.tf",
         "secure/hardened_k8s.yaml",
         "secure/hardened_k8s_cronjob.yaml",
-        "secure/hardened_k8s_statefulset_and_rbac.yaml"
+        "secure/hardened_k8s_statefulset_and_rbac.yaml",
+        "secure/terraform.tfvars",
+        "secure/variables.tf"
       ]
     }
   ],
   "expected_findings": [
-    {"rule_id": "TF-AWS-002", "file_path": "vulnerable/custom_aws_iam_and_network.tf", "resource_id": "data.aws_iam_policy_document.broad_ops"},
-    {"rule_id": "TF-AWS-002", "file_path": "vulnerable/custom_aws_iam_and_network.tf", "resource_id": "aws_iam_role.wildcard_trust"},
-    {"rule_id": "TF-AWS-003", "file_path": "vulnerable/custom_aws_iam_and_network.tf", "resource_id": "aws_vpc_security_group_ingress_rule.open_redis"},
-    {"rule_id": "TF-AWS-003", "file_path": "vulnerable/custom_aws_iam_and_network.tf", "resource_id": "aws_vpc_security_group_ingress_rule.open_mongo_v6"},
-    {"rule_id": "TF-AWS-004", "file_path": "vulnerable/custom_aws_iam_and_network.tf", "resource_id": "aws_rds_cluster.unencrypted_aurora"},
-
-    {"rule_id": "TF-AWS-002", "file_path": "vulnerable/custom_aws_infra.tf", "resource_id": "aws_iam_policy.admin_wildcard"},
-    {"rule_id": "TF-AWS-004", "file_path": "vulnerable/custom_aws_infra.tf", "resource_id": "aws_db_instance.legacy_postgres"},
-    {"rule_id": "TF-AWS-005", "file_path": "vulnerable/custom_aws_infra.tf", "resource_id": "aws_kms_key.unrotated_key"},
-    {"rule_id": "TF-AWS-006", "file_path": "vulnerable/custom_aws_infra.tf", "resource_id": "aws_cloudtrail.single_region_trail"},
-    {"rule_id": "TF-AWS-007", "file_path": "vulnerable/custom_aws_infra.tf", "resource_id": "aws_db_instance.legacy_postgres"},
-    {"rule_id": "TF-AWS-007", "file_path": "vulnerable/custom_aws_infra.tf", "resource_id": "aws_redshift_cluster.analytics_public"},
-    {"rule_id": "TF-AWS-008", "file_path": "vulnerable/custom_aws_infra.tf", "resource_id": "aws_launch_template.legacy_lt"},
-    {"rule_id": "TF-AWS-009", "file_path": "vulnerable/custom_aws_infra.tf", "resource_id": "aws_db_instance.legacy_postgres"},
-
-    {"rule_id": "TF-AWS-001", "file_path": "vulnerable/custom_aws_storage_and_logging.tf", "resource_id": "aws_s3_bucket.media_uploads"},
-    {"rule_id": "TF-AWS-004", "file_path": "vulnerable/custom_aws_storage_and_logging.tf", "resource_id": "aws_ebs_volume.analytics_scratch"},
-    {"rule_id": "TF-AWS-005", "file_path": "vulnerable/custom_aws_storage_and_logging.tf", "resource_id": "aws_s3_bucket.media_uploads"},
-    {"rule_id": "TF-AWS-006", "file_path": "vulnerable/custom_aws_storage_and_logging.tf", "resource_id": "aws_cloudtrail.no_validation_trail"},
-
-    {"rule_id": "TF-AWS-003", "file_path": "vulnerable/custom_aws_dynamic_sg.tf", "resource_id": "aws_security_group.dynamic_admin_sg"},
-    {"rule_id": "TF-AWS-003", "file_path": "vulnerable/modules/bastion_sg/main.tf", "resource_id": "aws_security_group.bastion"},
-
-    {"rule_id": "TF-AWS-009", "file_path": "vulnerable/custom_secrets.tfvars", "resource_id": "tfvars.custom_secrets.tfvars"},
-
-    {"rule_id": "TF-AWS-002", "file_path": "vulnerable/terragoat_db_app.tf", "resource_id": "aws_iam_role_policy.ec2policy"},
-    {"rule_id": "TF-AWS-004", "file_path": "vulnerable/terragoat_db_app.tf", "resource_id": "aws_db_instance.default"},
-    {"rule_id": "TF-AWS-007", "file_path": "vulnerable/terragoat_db_app.tf", "resource_id": "aws_db_instance.default"},
-    {"rule_id": "TF-AWS-008", "file_path": "vulnerable/terragoat_db_app.tf", "resource_id": "aws_instance.db_app"},
-
-    {"rule_id": "TF-AWS-003", "file_path": "vulnerable/terragoat_ec2.tf", "resource_id": "aws_security_group.web-node"},
-    {"rule_id": "TF-AWS-004", "file_path": "vulnerable/terragoat_ec2.tf", "resource_id": "aws_ebs_volume.web_host_storage"},
-    {"rule_id": "TF-AWS-008", "file_path": "vulnerable/terragoat_ec2.tf", "resource_id": "aws_instance.web_host"},
-    {"rule_id": "TF-AWS-009", "file_path": "vulnerable/terragoat_ec2.tf", "resource_id": "aws_instance.web_host"},
-
-    {"rule_id": "TF-AWS-005", "file_path": "vulnerable/terragoat_kms.tf", "resource_id": "aws_kms_key.logs_key"},
-
-    {"rule_id": "TF-AWS-001", "file_path": "vulnerable/terragoat_s3.tf", "resource_id": "aws_s3_bucket.data"},
-    {"rule_id": "TF-AWS-001", "file_path": "vulnerable/terragoat_s3.tf", "resource_id": "aws_s3_bucket.data_science"},
-    {"rule_id": "TF-AWS-001", "file_path": "vulnerable/terragoat_s3.tf", "resource_id": "aws_s3_bucket.financials"},
-    {"rule_id": "TF-AWS-001", "file_path": "vulnerable/terragoat_s3.tf", "resource_id": "aws_s3_bucket.logs"},
-    {"rule_id": "TF-AWS-001", "file_path": "vulnerable/terragoat_s3.tf", "resource_id": "aws_s3_bucket.operations"},
-    {"rule_id": "TF-AWS-005", "file_path": "vulnerable/terragoat_s3.tf", "resource_id": "aws_s3_bucket.data"},
-    {"rule_id": "TF-AWS-005", "file_path": "vulnerable/terragoat_s3.tf", "resource_id": "aws_s3_bucket.data_science"},
-    {"rule_id": "TF-AWS-005", "file_path": "vulnerable/terragoat_s3.tf", "resource_id": "aws_s3_bucket.financials"},
-    {"rule_id": "TF-AWS-005", "file_path": "vulnerable/terragoat_s3.tf", "resource_id": "aws_s3_bucket.operations"},
-
-    {"rule_id": "K8S-009", "file_path": "vulnerable/custom_k8s_rbac.yaml", "resource_id": "ClusterRole/wildcard-cluster-admin"},
-    {"rule_id": "K8S-009", "file_path": "vulnerable/custom_k8s_rbac.yaml", "resource_id": "Role/apps/broad-secrets-reader"},
-
-    {"rule_id": "K8S-002", "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml", "resource_id": "CronJob/batch-risky/nightly-host-audit/container/auditor"},
-    {"rule_id": "K8S-003", "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml", "resource_id": "CronJob/batch-risky/nightly-host-audit/container/auditor"},
-    {"rule_id": "K8S-005", "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml", "resource_id": "CronJob/batch-risky/nightly-host-audit"},
-    {"rule_id": "K8S-006", "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml", "resource_id": "CronJob/batch-risky/nightly-host-audit/container/auditor"},
-    {"rule_id": "K8S-007", "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml", "resource_id": "CronJob/batch-risky/nightly-host-audit/container/auditor"},
-    {"rule_id": "K8S-008", "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml", "resource_id": "CronJob/batch-risky/nightly-host-audit/container/auditor"},
-    {"rule_id": "K8S-010", "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml", "resource_id": "CronJob/batch-risky/nightly-host-audit"},
-    {"rule_id": "K8S-011", "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml", "resource_id": "CronJob/batch-risky/nightly-host-audit/container/auditor"},
-    {"rule_id": "K8S-006", "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml", "resource_id": "StatefulSet/batch-risky/cache-node/container/redis"},
-    {"rule_id": "K8S-010", "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml", "resource_id": "StatefulSet/batch-risky/cache-node"},
-
-    {"rule_id": "K8S-010", "file_path": "vulnerable/custom_k8s_partial_netpol.yaml", "resource_id": "Deployment/payments/payments-worker"},
-
-    {"rule_id": "K8S-001", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security/container/docker-bench"},
-    {"rule_id": "K8S-001", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security/container/verify-runtime-socket"},
-    {"rule_id": "K8S-002", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security/container/docker-bench"},
-    {"rule_id": "K8S-002", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security/container/verify-runtime-socket"},
-    {"rule_id": "K8S-003", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security/container/docker-bench"},
-    {"rule_id": "K8S-003", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security/container/verify-runtime-socket"},
-    {"rule_id": "K8S-004", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security"},
-    {"rule_id": "K8S-005", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security"},
-    {"rule_id": "K8S-006", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security/container/docker-bench"},
-    {"rule_id": "K8S-006", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security/container/verify-runtime-socket"},
-    {"rule_id": "K8S-007", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security/container/docker-bench"},
-    {"rule_id": "K8S-007", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security/container/verify-runtime-socket"},
-    {"rule_id": "K8S-008", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security/container/verify-runtime-socket"},
-    {"rule_id": "K8S-010", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security"},
-    {"rule_id": "K8S-011", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security/container/docker-bench"},
-    {"rule_id": "K8S-011", "file_path": "vulnerable/k8s_goat_docker_bench.yaml", "resource_id": "DaemonSet/default/docker-bench-security/container/verify-runtime-socket"},
-
-    {"rule_id": "K8S-001", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment/container/detect-runtime-socket"},
-    {"rule_id": "K8S-001", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment/container/health-check"},
-    {"rule_id": "K8S-002", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment/container/detect-runtime-socket"},
-    {"rule_id": "K8S-002", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment/container/health-check"},
-    {"rule_id": "K8S-003", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment/container/detect-runtime-socket"},
-    {"rule_id": "K8S-003", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment/container/health-check"},
-    {"rule_id": "K8S-005", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment"},
-    {"rule_id": "K8S-006", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment/container/detect-runtime-socket"},
-    {"rule_id": "K8S-006", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment/container/health-check"},
-    {"rule_id": "K8S-007", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment/container/detect-runtime-socket"},
-    {"rule_id": "K8S-007", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment/container/health-check"},
-    {"rule_id": "K8S-008", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment/container/detect-runtime-socket"},
-    {"rule_id": "K8S-008", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment/container/health-check"},
-    {"rule_id": "K8S-010", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment"},
-    {"rule_id": "K8S-011", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment/container/detect-runtime-socket"},
-    {"rule_id": "K8S-011", "file_path": "vulnerable/k8s_goat_health_check.yaml", "resource_id": "Deployment/default/health-check-deployment/container/health-check"},
-
-    {"rule_id": "K8S-001", "file_path": "vulnerable/k8s_goat_system_monitor.yaml", "resource_id": "Deployment/default/system-monitor-deployment/container/system-monitor"},
-    {"rule_id": "K8S-002", "file_path": "vulnerable/k8s_goat_system_monitor.yaml", "resource_id": "Deployment/default/system-monitor-deployment/container/system-monitor"},
-    {"rule_id": "K8S-003", "file_path": "vulnerable/k8s_goat_system_monitor.yaml", "resource_id": "Deployment/default/system-monitor-deployment/container/system-monitor"},
-    {"rule_id": "K8S-004", "file_path": "vulnerable/k8s_goat_system_monitor.yaml", "resource_id": "Deployment/default/system-monitor-deployment"},
-    {"rule_id": "K8S-005", "file_path": "vulnerable/k8s_goat_system_monitor.yaml", "resource_id": "Deployment/default/system-monitor-deployment"},
-    {"rule_id": "K8S-006", "file_path": "vulnerable/k8s_goat_system_monitor.yaml", "resource_id": "Deployment/default/system-monitor-deployment/container/system-monitor"},
-    {"rule_id": "K8S-007", "file_path": "vulnerable/k8s_goat_system_monitor.yaml", "resource_id": "Deployment/default/system-monitor-deployment/container/system-monitor"},
-    {"rule_id": "K8S-008", "file_path": "vulnerable/k8s_goat_system_monitor.yaml", "resource_id": "Deployment/default/system-monitor-deployment/container/system-monitor"},
-    {"rule_id": "K8S-010", "file_path": "vulnerable/k8s_goat_system_monitor.yaml", "resource_id": "Deployment/default/system-monitor-deployment"},
-    {"rule_id": "K8S-011", "file_path": "vulnerable/k8s_goat_system_monitor.yaml", "resource_id": "Deployment/default/system-monitor-deployment/container/system-monitor"},
-
-    {"rule_id": "TF-AWS-014", "file_path": "vulnerable/custom_aws_infra.tf", "resource_id": "aws_db_instance.legacy_postgres"},
-    {"rule_id": "TF-AWS-014", "file_path": "vulnerable/terragoat_db_app.tf", "resource_id": "aws_db_instance.default"},
-    {"rule_id": "TF-AWS-017", "file_path": "vulnerable/custom_aws_storage_and_logging.tf", "resource_id": "aws_s3_bucket.media_uploads"},
-    {"rule_id": "TF-AWS-017", "file_path": "vulnerable/terragoat_s3.tf", "resource_id": "aws_s3_bucket.data"},
-    {"rule_id": "TF-AWS-017", "file_path": "vulnerable/terragoat_s3.tf", "resource_id": "aws_s3_bucket.financials"},
-    {"rule_id": "TF-AWS-017", "file_path": "vulnerable/terragoat_s3.tf", "resource_id": "aws_s3_bucket.logs"},
-    {"rule_id": "TF-AWS-017", "file_path": "vulnerable/terragoat_s3.tf", "resource_id": "aws_s3_bucket.operations"},
-
-    {"rule_id": "TF-AWS-001", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_s3_bucket.data"},
-    {"rule_id": "TF-AWS-002", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_iam_role_policy.lambda_admin"},
-    {"rule_id": "TF-AWS-003", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_security_group.web"},
-    {"rule_id": "TF-AWS-004", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_db_instance.main"},
-    {"rule_id": "TF-AWS-004", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_instance.web"},
-    {"rule_id": "TF-AWS-005", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_s3_bucket.data"},
-    {"rule_id": "TF-AWS-007", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_db_instance.main"},
-    {"rule_id": "TF-AWS-008", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_instance.web"},
-    {"rule_id": "TF-AWS-009", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_lambda_function.api"},
-    {"rule_id": "TF-AWS-010", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_api_gateway_method.items"},
-    {"rule_id": "TF-AWS-011", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_eks_cluster.main"},
-    {"rule_id": "TF-AWS-012", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_ecs_task_definition.web"},
-    {"rule_id": "TF-AWS-013", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_lb_listener.http"},
-    {"rule_id": "TF-AWS-014", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_db_instance.main"},
-    {"rule_id": "TF-AWS-015", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_dynamodb_table.items"},
-    {"rule_id": "TF-AWS-016", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_vpc.main"},
-    {"rule_id": "TF-AWS-017", "file_path": "vulnerable/insecure_sample.tf", "resource_id": "aws_s3_bucket.data"}
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/aws_realworld_analytics_warehouse.tf",
+      "resource_id": "aws_docdb_cluster.catalog_docdb"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/aws_realworld_analytics_warehouse.tf",
+      "resource_id": "aws_opensearch_domain.logs_search"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/aws_realworld_analytics_warehouse.tf",
+      "resource_id": "aws_redshift_cluster.bi_warehouse"
+    },
+    {
+      "rule_id": "TF-AWS-007",
+      "file_path": "vulnerable/aws_realworld_analytics_warehouse.tf",
+      "resource_id": "aws_dms_replication_instance.cdc_migrator"
+    },
+    {
+      "rule_id": "TF-AWS-007",
+      "file_path": "vulnerable/aws_realworld_analytics_warehouse.tf",
+      "resource_id": "aws_redshift_cluster.bi_warehouse"
+    },
+    {
+      "rule_id": "TF-AWS-021",
+      "file_path": "vulnerable/aws_realworld_analytics_warehouse.tf",
+      "resource_id": "aws_opensearch_domain.logs_search"
+    },
+    {
+      "rule_id": "TF-AWS-003",
+      "file_path": "vulnerable/aws_realworld_aurora_ha.tf",
+      "resource_id": "aws_security_group.mssql_exposed"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/aws_realworld_aurora_ha.tf",
+      "resource_id": "aws_rds_cluster.payments_aurora"
+    },
+    {
+      "rule_id": "TF-AWS-007",
+      "file_path": "vulnerable/aws_realworld_aurora_ha.tf",
+      "resource_id": "aws_rds_cluster_instance.payments_aurora_writer"
+    },
+    {
+      "rule_id": "TF-AWS-014",
+      "file_path": "vulnerable/aws_realworld_aurora_ha.tf",
+      "resource_id": "aws_rds_cluster.payments_aurora"
+    },
+    {
+      "rule_id": "TF-AWS-025",
+      "file_path": "vulnerable/aws_realworld_aurora_ha.tf",
+      "resource_id": "aws_rds_cluster.payments_aurora"
+    },
+    {
+      "rule_id": "TF-AWS-003",
+      "file_path": "vulnerable/aws_realworld_caching_tier.tf",
+      "resource_id": "aws_security_group.cache_public_sg"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/aws_realworld_caching_tier.tf",
+      "resource_id": "aws_elasticache_replication_group.session_redis"
+    },
+    {
+      "rule_id": "TF-AWS-019",
+      "file_path": "vulnerable/aws_realworld_caching_tier.tf",
+      "resource_id": "aws_elasticache_replication_group.session_redis"
+    },
+    {
+      "rule_id": "TF-AWS-001",
+      "file_path": "vulnerable/aws_realworld_cdn_static_site.tf",
+      "resource_id": "aws_s3_bucket.cdn_origin_site"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/aws_realworld_cdn_static_site.tf",
+      "resource_id": "aws_s3_bucket.cdn_origin_site"
+    },
+    {
+      "rule_id": "TF-AWS-017",
+      "file_path": "vulnerable/aws_realworld_cdn_static_site.tf",
+      "resource_id": "aws_s3_bucket.cdn_origin_site"
+    },
+    {
+      "rule_id": "TF-AWS-020",
+      "file_path": "vulnerable/aws_realworld_cdn_static_site.tf",
+      "resource_id": "aws_cloudfront_distribution.cdn_edge"
+    },
+    {
+      "rule_id": "TF-AWS-021",
+      "file_path": "vulnerable/aws_realworld_cdn_static_site.tf",
+      "resource_id": "aws_cloudfront_distribution.cdn_edge"
+    },
+    {
+      "rule_id": "TF-AWS-011",
+      "file_path": "vulnerable/aws_realworld_container_platform.tf",
+      "resource_id": "aws_eks_cluster.platform_eks"
+    },
+    {
+      "rule_id": "TF-AWS-012",
+      "file_path": "vulnerable/aws_realworld_container_platform.tf",
+      "resource_id": "aws_ecs_task_definition.platform_worker"
+    },
+    {
+      "rule_id": "TF-AWS-021",
+      "file_path": "vulnerable/aws_realworld_container_platform.tf",
+      "resource_id": "aws_lb_listener.platform_https_weak"
+    },
+    {
+      "rule_id": "TF-AWS-024",
+      "file_path": "vulnerable/aws_realworld_container_platform.tf",
+      "resource_id": "aws_ecr_repository.platform_api_repo"
+    },
+    {
+      "rule_id": "TF-AWS-026",
+      "file_path": "vulnerable/aws_realworld_container_platform.tf",
+      "resource_id": "aws_ecr_repository.platform_api_repo"
+    },
+    {
+      "rule_id": "TF-AWS-001",
+      "file_path": "vulnerable/aws_realworld_foreach_partial.tf",
+      "resource_id": "aws_s3_bucket.fe_forgotten_archive"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/aws_realworld_foreach_partial.tf",
+      "resource_id": "aws_s3_bucket.fe_forgotten_archive"
+    },
+    {
+      "rule_id": "TF-AWS-016",
+      "file_path": "vulnerable/aws_realworld_foreach_partial.tf",
+      "resource_id": "aws_vpc.fe_vpc_unlogged"
+    },
+    {
+      "rule_id": "TF-AWS-017",
+      "file_path": "vulnerable/aws_realworld_foreach_partial.tf",
+      "resource_id": "aws_s3_bucket.fe_forgotten_archive"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/aws_realworld_messaging_pipeline.tf",
+      "resource_id": "aws_sns_topic_policy.billing_events_open"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/aws_realworld_messaging_pipeline.tf",
+      "resource_id": "aws_sqs_queue_policy.orders_dlq_open"
+    },
+    {
+      "rule_id": "TF-AWS-022",
+      "file_path": "vulnerable/aws_realworld_messaging_pipeline.tf",
+      "resource_id": "aws_sqs_queue.orders_dlq"
+    },
+    {
+      "rule_id": "TF-AWS-023",
+      "file_path": "vulnerable/aws_realworld_messaging_pipeline.tf",
+      "resource_id": "aws_sns_topic.billing_events"
+    },
+    {
+      "rule_id": "TF-AWS-010",
+      "file_path": "vulnerable/aws_realworld_serverless_api.tf",
+      "resource_id": "aws_api_gateway_method.orders_post"
+    },
+    {
+      "rule_id": "TF-AWS-010",
+      "file_path": "vulnerable/aws_realworld_serverless_api.tf",
+      "resource_id": "aws_apigatewayv2_route.v2_payments"
+    },
+    {
+      "rule_id": "TF-AWS-015",
+      "file_path": "vulnerable/aws_realworld_serverless_api.tf",
+      "resource_id": "aws_dynamodb_table.sessions_table"
+    },
+    {
+      "rule_id": "TF-AWS-018",
+      "file_path": "vulnerable/aws_realworld_serverless_api.tf",
+      "resource_id": "aws_lambda_function_url.webhook_ingest"
+    },
+    {
+      "rule_id": "TF-AWS-021",
+      "file_path": "vulnerable/aws_realworld_serverless_api.tf",
+      "resource_id": "aws_api_gateway_domain_name.legacy_api_domain"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/aws_realworld_static_analysis_edge.tf",
+      "resource_id": "aws_iam_policy.composed_admin"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/aws_realworld_static_analysis_edge.tf",
+      "resource_id": "data.aws_iam_policy_document.base_wildcard_fragment"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/aws_realworld_terraform_plan.json",
+      "resource_id": "aws_db_instance.planned_db"
+    },
+    {
+      "rule_id": "TF-AWS-007",
+      "file_path": "vulnerable/aws_realworld_terraform_plan.json",
+      "resource_id": "aws_db_instance.planned_db"
+    },
+    {
+      "rule_id": "TF-AWS-014",
+      "file_path": "vulnerable/aws_realworld_terraform_plan.json",
+      "resource_id": "aws_db_instance.planned_db"
+    },
+    {
+      "rule_id": "TF-AWS-018",
+      "file_path": "vulnerable/aws_realworld_terraform_plan.json",
+      "resource_id": "aws_lambda_function_url.planned_url"
+    },
+    {
+      "rule_id": "TF-AWS-023",
+      "file_path": "vulnerable/aws_realworld_terraform_plan.json",
+      "resource_id": "aws_sns_topic.planned_topic"
+    },
+    {
+      "rule_id": "TF-AWS-025",
+      "file_path": "vulnerable/aws_realworld_terraform_plan.json",
+      "resource_id": "aws_db_instance.planned_db"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/aws_realworld_tfjson_infra.tf.json",
+      "resource_id": "aws_ebs_volume.tfjson_unencrypted_vol"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/aws_realworld_tfjson_infra.tf.json",
+      "resource_id": "aws_efs_file_system.tfjson_unencrypted_efs"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/aws_realworld_tfjson_infra.tf.json",
+      "resource_id": "aws_kms_key.tfjson_unrotated_key"
+    },
+    {
+      "rule_id": "TF-AWS-008",
+      "file_path": "vulnerable/aws_realworld_tfjson_infra.tf.json",
+      "resource_id": "aws_launch_template.tfjson_legacy_lt"
+    },
+    {
+      "rule_id": "TF-AWS-001",
+      "file_path": "vulnerable/cloudgoat_cloud_breach_s3.tf",
+      "resource_id": "aws_s3_bucket.cg_cardholder_data"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/cloudgoat_cloud_breach_s3.tf",
+      "resource_id": "aws_s3_bucket_policy.cg_cardholder_public"
+    },
+    {
+      "rule_id": "TF-AWS-003",
+      "file_path": "vulnerable/cloudgoat_cloud_breach_s3.tf",
+      "resource_id": "aws_security_group.cg_proxy_sg"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/cloudgoat_cloud_breach_s3.tf",
+      "resource_id": "aws_s3_bucket.cg_cardholder_data"
+    },
+    {
+      "rule_id": "TF-AWS-008",
+      "file_path": "vulnerable/cloudgoat_cloud_breach_s3.tf",
+      "resource_id": "aws_instance.cg_reverse_proxy"
+    },
+    {
+      "rule_id": "TF-AWS-017",
+      "file_path": "vulnerable/cloudgoat_cloud_breach_s3.tf",
+      "resource_id": "aws_s3_bucket.cg_cardholder_data"
+    },
+    {
+      "rule_id": "TF-AWS-001",
+      "file_path": "vulnerable/cloudgoat_ec2_ssrf.tf",
+      "resource_id": "aws_s3_bucket.cg_secret_bucket"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/cloudgoat_ec2_ssrf.tf",
+      "resource_id": "aws_instance.cg_ubuntu_ec2"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/cloudgoat_ec2_ssrf.tf",
+      "resource_id": "aws_s3_bucket.cg_secret_bucket"
+    },
+    {
+      "rule_id": "TF-AWS-008",
+      "file_path": "vulnerable/cloudgoat_ec2_ssrf.tf",
+      "resource_id": "aws_instance.cg_ubuntu_ec2"
+    },
+    {
+      "rule_id": "TF-AWS-009",
+      "file_path": "vulnerable/cloudgoat_ec2_ssrf.tf",
+      "resource_id": "aws_lambda_function.cg_ssrf_lambda"
+    },
+    {
+      "rule_id": "TF-AWS-016",
+      "file_path": "vulnerable/cloudgoat_ec2_ssrf.tf",
+      "resource_id": "aws_vpc.cg_ssrf_vpc"
+    },
+    {
+      "rule_id": "TF-AWS-017",
+      "file_path": "vulnerable/cloudgoat_ec2_ssrf.tf",
+      "resource_id": "aws_s3_bucket.cg_secret_bucket"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/cloudgoat_ecs_efs_attack.tf",
+      "resource_id": "aws_iam_role_policy.cg_ecs_admin"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/cloudgoat_ecs_efs_attack.tf",
+      "resource_id": "aws_efs_file_system.cg_efs_flag"
+    },
+    {
+      "rule_id": "TF-AWS-012",
+      "file_path": "vulnerable/cloudgoat_ecs_efs_attack.tf",
+      "resource_id": "aws_ecs_task_definition.cg_efs_task"
+    },
+    {
+      "rule_id": "TF-AWS-016",
+      "file_path": "vulnerable/cloudgoat_ecs_efs_attack.tf",
+      "resource_id": "aws_vpc.cg_ecs_vpc"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/cloudgoat_iam_privesc.tf",
+      "resource_id": "aws_iam_group_policy.cg_dev_admin"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/cloudgoat_iam_privesc.tf",
+      "resource_id": "aws_kms_key.cg_audit_key"
+    },
+    {
+      "rule_id": "TF-AWS-006",
+      "file_path": "vulnerable/cloudgoat_iam_privesc.tf",
+      "resource_id": "aws_cloudtrail.cg_trail"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/cloudgoat_lambda_privesc.tf",
+      "resource_id": "aws_iam_role.cg_lambda_exec"
+    },
+    {
+      "rule_id": "TF-AWS-018",
+      "file_path": "vulnerable/cloudgoat_lambda_privesc.tf",
+      "resource_id": "aws_lambda_function_url.cg_open_trigger"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/cloudgoat_rce_web_app.tf",
+      "resource_id": "aws_db_instance.cg_rce_db"
+    },
+    {
+      "rule_id": "TF-AWS-007",
+      "file_path": "vulnerable/cloudgoat_rce_web_app.tf",
+      "resource_id": "aws_db_instance.cg_rce_db"
+    },
+    {
+      "rule_id": "TF-AWS-013",
+      "file_path": "vulnerable/cloudgoat_rce_web_app.tf",
+      "resource_id": "aws_lb_listener.cg_rce_http"
+    },
+    {
+      "rule_id": "TF-AWS-014",
+      "file_path": "vulnerable/cloudgoat_rce_web_app.tf",
+      "resource_id": "aws_db_instance.cg_rce_db"
+    },
+    {
+      "rule_id": "TF-AWS-021",
+      "file_path": "vulnerable/cloudgoat_rce_web_app.tf",
+      "resource_id": "aws_lb_listener.cg_rce_https_weak"
+    },
+    {
+      "rule_id": "TF-AWS-025",
+      "file_path": "vulnerable/cloudgoat_rce_web_app.tf",
+      "resource_id": "aws_db_instance.cg_rce_db"
+    },
+    {
+      "rule_id": "TF-AWS-003",
+      "file_path": "vulnerable/custom_aws_dynamic_sg.tf",
+      "resource_id": "aws_security_group.dynamic_admin_sg"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/custom_aws_iam_and_network.tf",
+      "resource_id": "aws_iam_role.wildcard_trust"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/custom_aws_iam_and_network.tf",
+      "resource_id": "data.aws_iam_policy_document.broad_ops"
+    },
+    {
+      "rule_id": "TF-AWS-003",
+      "file_path": "vulnerable/custom_aws_iam_and_network.tf",
+      "resource_id": "aws_vpc_security_group_ingress_rule.open_mongo_v6"
+    },
+    {
+      "rule_id": "TF-AWS-003",
+      "file_path": "vulnerable/custom_aws_iam_and_network.tf",
+      "resource_id": "aws_vpc_security_group_ingress_rule.open_redis"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/custom_aws_iam_and_network.tf",
+      "resource_id": "aws_rds_cluster.unencrypted_aurora"
+    },
+    {
+      "rule_id": "TF-AWS-025",
+      "file_path": "vulnerable/custom_aws_iam_and_network.tf",
+      "resource_id": "aws_rds_cluster.unencrypted_aurora"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/custom_aws_infra.tf",
+      "resource_id": "aws_iam_policy.admin_wildcard"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/custom_aws_infra.tf",
+      "resource_id": "aws_db_instance.legacy_postgres"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/custom_aws_infra.tf",
+      "resource_id": "aws_redshift_cluster.analytics_public"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/custom_aws_infra.tf",
+      "resource_id": "aws_kms_key.unrotated_key"
+    },
+    {
+      "rule_id": "TF-AWS-006",
+      "file_path": "vulnerable/custom_aws_infra.tf",
+      "resource_id": "aws_cloudtrail.single_region_trail"
+    },
+    {
+      "rule_id": "TF-AWS-007",
+      "file_path": "vulnerable/custom_aws_infra.tf",
+      "resource_id": "aws_db_instance.legacy_postgres"
+    },
+    {
+      "rule_id": "TF-AWS-007",
+      "file_path": "vulnerable/custom_aws_infra.tf",
+      "resource_id": "aws_redshift_cluster.analytics_public"
+    },
+    {
+      "rule_id": "TF-AWS-008",
+      "file_path": "vulnerable/custom_aws_infra.tf",
+      "resource_id": "aws_launch_template.legacy_lt"
+    },
+    {
+      "rule_id": "TF-AWS-009",
+      "file_path": "vulnerable/custom_aws_infra.tf",
+      "resource_id": "aws_db_instance.legacy_postgres"
+    },
+    {
+      "rule_id": "TF-AWS-014",
+      "file_path": "vulnerable/custom_aws_infra.tf",
+      "resource_id": "aws_db_instance.legacy_postgres"
+    },
+    {
+      "rule_id": "TF-AWS-025",
+      "file_path": "vulnerable/custom_aws_infra.tf",
+      "resource_id": "aws_db_instance.legacy_postgres"
+    },
+    {
+      "rule_id": "TF-AWS-001",
+      "file_path": "vulnerable/custom_aws_storage_and_logging.tf",
+      "resource_id": "aws_s3_bucket.media_uploads"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/custom_aws_storage_and_logging.tf",
+      "resource_id": "aws_ebs_volume.analytics_scratch"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/custom_aws_storage_and_logging.tf",
+      "resource_id": "aws_s3_bucket.media_uploads"
+    },
+    {
+      "rule_id": "TF-AWS-006",
+      "file_path": "vulnerable/custom_aws_storage_and_logging.tf",
+      "resource_id": "aws_cloudtrail.no_validation_trail"
+    },
+    {
+      "rule_id": "TF-AWS-017",
+      "file_path": "vulnerable/custom_aws_storage_and_logging.tf",
+      "resource_id": "aws_s3_bucket.media_uploads"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml",
+      "resource_id": "CronJob/batch-risky/nightly-host-audit/container/auditor"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml",
+      "resource_id": "CronJob/batch-risky/nightly-host-audit/container/auditor"
+    },
+    {
+      "rule_id": "K8S-005",
+      "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml",
+      "resource_id": "CronJob/batch-risky/nightly-host-audit"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml",
+      "resource_id": "CronJob/batch-risky/nightly-host-audit/container/auditor"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml",
+      "resource_id": "StatefulSet/batch-risky/cache-node/container/redis"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml",
+      "resource_id": "CronJob/batch-risky/nightly-host-audit/container/auditor"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml",
+      "resource_id": "CronJob/batch-risky/nightly-host-audit/container/auditor"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml",
+      "resource_id": "CronJob/batch-risky/nightly-host-audit"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml",
+      "resource_id": "StatefulSet/batch-risky/cache-node"
+    },
+    {
+      "rule_id": "K8S-011",
+      "file_path": "vulnerable/custom_k8s_cronjob_and_statefulset.yaml",
+      "resource_id": "CronJob/batch-risky/nightly-host-audit/container/auditor"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/custom_k8s_partial_netpol.yaml",
+      "resource_id": "Deployment/payments/payments-worker"
+    },
+    {
+      "rule_id": "K8S-009",
+      "file_path": "vulnerable/custom_k8s_rbac.yaml",
+      "resource_id": "ClusterRole/wildcard-cluster-admin"
+    },
+    {
+      "rule_id": "K8S-009",
+      "file_path": "vulnerable/custom_k8s_rbac.yaml",
+      "resource_id": "Role/apps/broad-secrets-reader"
+    },
+    {
+      "rule_id": "TF-AWS-009",
+      "file_path": "vulnerable/custom_secrets.tfvars",
+      "resource_id": "tfvars.custom_secrets.tfvars"
+    },
+    {
+      "rule_id": "TF-AWS-001",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_s3_bucket.data"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_iam_role_policy.lambda_admin"
+    },
+    {
+      "rule_id": "TF-AWS-003",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_security_group.web"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_db_instance.main"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_instance.web"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_s3_bucket.data"
+    },
+    {
+      "rule_id": "TF-AWS-007",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_db_instance.main"
+    },
+    {
+      "rule_id": "TF-AWS-008",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_instance.web"
+    },
+    {
+      "rule_id": "TF-AWS-009",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_lambda_function.api"
+    },
+    {
+      "rule_id": "TF-AWS-010",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_api_gateway_method.items"
+    },
+    {
+      "rule_id": "TF-AWS-011",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_eks_cluster.main"
+    },
+    {
+      "rule_id": "TF-AWS-012",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_ecs_task_definition.web"
+    },
+    {
+      "rule_id": "TF-AWS-013",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_lb_listener.http"
+    },
+    {
+      "rule_id": "TF-AWS-014",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_db_instance.main"
+    },
+    {
+      "rule_id": "TF-AWS-015",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_dynamodb_table.items"
+    },
+    {
+      "rule_id": "TF-AWS-016",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_vpc.main"
+    },
+    {
+      "rule_id": "TF-AWS-017",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_s3_bucket.data"
+    },
+    {
+      "rule_id": "TF-AWS-025",
+      "file_path": "vulnerable/insecure_sample.tf",
+      "resource_id": "aws_db_instance.main"
+    },
+    {
+      "rule_id": "TF-AWS-001",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_s3_bucket.logs"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_iam_policy.admin"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_iam_role.open"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "data.aws_iam_policy_document.admin"
+    },
+    {
+      "rule_id": "TF-AWS-003",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_security_group.db"
+    },
+    {
+      "rule_id": "TF-AWS-003",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_vpc_security_group_ingress_rule.admin"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_db_instance.legacy"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_ebs_volume.data"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_efs_file_system.shared"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_kms_key.app"
+    },
+    {
+      "rule_id": "TF-AWS-006",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_cloudtrail.main"
+    },
+    {
+      "rule_id": "TF-AWS-007",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_rds_cluster_instance.app"
+    },
+    {
+      "rule_id": "TF-AWS-007",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_redshift_cluster.dw"
+    },
+    {
+      "rule_id": "TF-AWS-008",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_launch_template.app"
+    },
+    {
+      "rule_id": "TF-AWS-009",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "variable.api_token"
+    },
+    {
+      "rule_id": "TF-AWS-010",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_apigatewayv2_route.items"
+    },
+    {
+      "rule_id": "TF-AWS-011",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_eks_cluster.app"
+    },
+    {
+      "rule_id": "TF-AWS-012",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_ecs_task_definition.agent"
+    },
+    {
+      "rule_id": "TF-AWS-013",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_alb_listener.http"
+    },
+    {
+      "rule_id": "TF-AWS-014",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_db_instance.legacy"
+    },
+    {
+      "rule_id": "TF-AWS-015",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_dynamodb_table.orders"
+    },
+    {
+      "rule_id": "TF-AWS-016",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_vpc.unlogged"
+    },
+    {
+      "rule_id": "TF-AWS-017",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_s3_bucket.reports"
+    },
+    {
+      "rule_id": "TF-AWS-018",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_lambda_function_url.hook"
+    },
+    {
+      "rule_id": "TF-AWS-019",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_elasticache_replication_group.cache"
+    },
+    {
+      "rule_id": "TF-AWS-020",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_cloudfront_distribution.site"
+    },
+    {
+      "rule_id": "TF-AWS-021",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_lb_listener.https"
+    },
+    {
+      "rule_id": "TF-AWS-022",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_sqs_queue.jobs"
+    },
+    {
+      "rule_id": "TF-AWS-023",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_sns_topic.alerts"
+    },
+    {
+      "rule_id": "TF-AWS-024",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_ecr_repository.unscanned"
+    },
+    {
+      "rule_id": "TF-AWS-025",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_rds_cluster.app"
+    },
+    {
+      "rule_id": "TF-AWS-026",
+      "file_path": "vulnerable/insecure_sample_30.tf",
+      "resource_id": "aws_ecr_repository.mutable"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_examples_cassandra.yaml",
+      "resource_id": "StatefulSet/datastores/cassandra/container/cassandra"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_examples_cassandra.yaml",
+      "resource_id": "StatefulSet/datastores/cassandra/container/cassandra"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_examples_cassandra.yaml",
+      "resource_id": "StatefulSet/datastores/cassandra/container/cassandra"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_examples_cassandra.yaml",
+      "resource_id": "StatefulSet/datastores/cassandra/container/cassandra"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_examples_cassandra.yaml",
+      "resource_id": "StatefulSet/datastores/cassandra"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_examples_guestbook_frontend.yaml",
+      "resource_id": "Deployment/guestbook/guestbook-frontend/container/php-redis"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_examples_guestbook_frontend.yaml",
+      "resource_id": "Deployment/guestbook/guestbook-frontend/container/php-redis"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_examples_guestbook_frontend.yaml",
+      "resource_id": "Deployment/guestbook/guestbook-frontend/container/php-redis"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_examples_guestbook_frontend.yaml",
+      "resource_id": "Deployment/guestbook/guestbook-frontend/container/php-redis"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/k8s_examples_guestbook_frontend.yaml",
+      "resource_id": "Deployment/guestbook/guestbook-frontend/container/php-redis"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_examples_guestbook_frontend.yaml",
+      "resource_id": "Deployment/guestbook/guestbook-frontend"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_examples_guestbook_redis.yaml",
+      "resource_id": "Deployment/guestbook/redis-leader/container/leader"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_examples_guestbook_redis.yaml",
+      "resource_id": "Deployment/guestbook/redis-leader/container/leader"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_examples_guestbook_redis.yaml",
+      "resource_id": "Deployment/guestbook/redis-leader/container/leader"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_examples_guestbook_redis.yaml",
+      "resource_id": "Deployment/guestbook/redis-leader/container/leader"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/k8s_examples_guestbook_redis.yaml",
+      "resource_id": "Deployment/guestbook/redis-leader/container/leader"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_examples_guestbook_redis.yaml",
+      "resource_id": "Deployment/guestbook/redis-leader"
+    },
+    {
+      "rule_id": "K8S-004",
+      "file_path": "vulnerable/k8s_examples_hostpath_debug.yaml",
+      "resource_id": "Pod/ops-debug/node-debug-pod"
+    },
+    {
+      "rule_id": "K8S-005",
+      "file_path": "vulnerable/k8s_examples_hostpath_debug.yaml",
+      "resource_id": "Pod/ops-debug/node-debug-pod"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_examples_hostpath_debug.yaml",
+      "resource_id": "Pod/ops-debug/node-debug-pod"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_examples_mysql.yaml",
+      "resource_id": "Deployment/cms/wordpress-mysql/container/mysql"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_examples_mysql.yaml",
+      "resource_id": "Deployment/cms/wordpress-mysql/container/mysql"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_examples_mysql.yaml",
+      "resource_id": "Deployment/cms/wordpress-mysql/container/mysql"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_examples_mysql.yaml",
+      "resource_id": "Deployment/cms/wordpress-mysql/container/mysql"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/k8s_examples_mysql.yaml",
+      "resource_id": "Deployment/cms/wordpress-mysql/container/mysql"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_examples_mysql.yaml",
+      "resource_id": "Deployment/cms/wordpress-mysql"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_examples_wordpress.yaml",
+      "resource_id": "Deployment/cms/wordpress/container/wordpress"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_examples_wordpress.yaml",
+      "resource_id": "Deployment/cms/wordpress/container/wordpress"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_examples_wordpress.yaml",
+      "resource_id": "Deployment/cms/wordpress/container/wordpress"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_examples_wordpress.yaml",
+      "resource_id": "Deployment/cms/wordpress/container/wordpress"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/k8s_examples_wordpress.yaml",
+      "resource_id": "Deployment/cms/wordpress/container/wordpress"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_examples_wordpress.yaml",
+      "resource_id": "Deployment/cms/wordpress"
+    },
+    {
+      "rule_id": "K8S-011",
+      "file_path": "vulnerable/k8s_examples_wordpress.yaml",
+      "resource_id": "Deployment/cms/wordpress/container/wordpress"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_goat_batch_check.yaml",
+      "resource_id": "Job/default/batch-check-job/container/batch-check"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_goat_batch_check.yaml",
+      "resource_id": "Job/default/batch-check-job/container/batch-check"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_goat_batch_check.yaml",
+      "resource_id": "Job/default/batch-check-job/container/batch-check"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_goat_batch_check.yaml",
+      "resource_id": "Job/default/batch-check-job/container/batch-check"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/k8s_goat_batch_check.yaml",
+      "resource_id": "Job/default/batch-check-job/container/batch-check"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_goat_batch_check.yaml",
+      "resource_id": "Job/default/batch-check-job"
+    },
+    {
+      "rule_id": "K8S-011",
+      "file_path": "vulnerable/k8s_goat_batch_check.yaml",
+      "resource_id": "Job/default/batch-check-job/container/batch-check"
+    },
+    {
+      "rule_id": "K8S-001",
+      "file_path": "vulnerable/k8s_goat_build_code.yaml",
+      "resource_id": "Deployment/default/build-code-deployment/container/build-code"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_goat_build_code.yaml",
+      "resource_id": "Deployment/default/build-code-deployment/container/build-code"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_goat_build_code.yaml",
+      "resource_id": "Deployment/default/build-code-deployment/container/build-code"
+    },
+    {
+      "rule_id": "K8S-005",
+      "file_path": "vulnerable/k8s_goat_build_code.yaml",
+      "resource_id": "Deployment/default/build-code-deployment"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_goat_build_code.yaml",
+      "resource_id": "Deployment/default/build-code-deployment/container/build-code"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_goat_build_code.yaml",
+      "resource_id": "Deployment/default/build-code-deployment/container/build-code"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/k8s_goat_build_code.yaml",
+      "resource_id": "Deployment/default/build-code-deployment/container/build-code"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_goat_build_code.yaml",
+      "resource_id": "Deployment/default/build-code-deployment"
+    },
+    {
+      "rule_id": "K8S-011",
+      "file_path": "vulnerable/k8s_goat_build_code.yaml",
+      "resource_id": "Deployment/default/build-code-deployment/container/build-code"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_goat_cache_store.yaml",
+      "resource_id": "Deployment/default/cache-store-deployment/container/redis-cache"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_goat_cache_store.yaml",
+      "resource_id": "Deployment/default/cache-store-deployment/container/redis-cache"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_goat_cache_store.yaml",
+      "resource_id": "Deployment/default/cache-store-deployment/container/redis-cache"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_goat_cache_store.yaml",
+      "resource_id": "Deployment/default/cache-store-deployment/container/redis-cache"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/k8s_goat_cache_store.yaml",
+      "resource_id": "Deployment/default/cache-store-deployment/container/redis-cache"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_goat_cache_store.yaml",
+      "resource_id": "Deployment/default/cache-store-deployment"
+    },
+    {
+      "rule_id": "K8S-011",
+      "file_path": "vulnerable/k8s_goat_cache_store.yaml",
+      "resource_id": "Deployment/default/cache-store-deployment/container/redis-cache"
+    },
+    {
+      "rule_id": "K8S-001",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security/container/docker-bench"
+    },
+    {
+      "rule_id": "K8S-001",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security/container/verify-runtime-socket"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security/container/docker-bench"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security/container/verify-runtime-socket"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security/container/docker-bench"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security/container/verify-runtime-socket"
+    },
+    {
+      "rule_id": "K8S-004",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security"
+    },
+    {
+      "rule_id": "K8S-005",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security/container/docker-bench"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security/container/verify-runtime-socket"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security/container/docker-bench"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security/container/verify-runtime-socket"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security/container/verify-runtime-socket"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security"
+    },
+    {
+      "rule_id": "K8S-011",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security/container/docker-bench"
+    },
+    {
+      "rule_id": "K8S-011",
+      "file_path": "vulnerable/k8s_goat_docker_bench.yaml",
+      "resource_id": "DaemonSet/default/docker-bench-security/container/verify-runtime-socket"
+    },
+    {
+      "rule_id": "K8S-001",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment/container/detect-runtime-socket"
+    },
+    {
+      "rule_id": "K8S-001",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment/container/health-check"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment/container/detect-runtime-socket"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment/container/health-check"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment/container/detect-runtime-socket"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment/container/health-check"
+    },
+    {
+      "rule_id": "K8S-005",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment/container/detect-runtime-socket"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment/container/health-check"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment/container/detect-runtime-socket"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment/container/health-check"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment/container/detect-runtime-socket"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment/container/health-check"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment"
+    },
+    {
+      "rule_id": "K8S-011",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment/container/detect-runtime-socket"
+    },
+    {
+      "rule_id": "K8S-011",
+      "file_path": "vulnerable/k8s_goat_health_check.yaml",
+      "resource_id": "Deployment/default/health-check-deployment/container/health-check"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_goat_hunger_check.yaml",
+      "resource_id": "Deployment/default/hunger-check-deployment/container/hunger-check"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_goat_hunger_check.yaml",
+      "resource_id": "Deployment/default/hunger-check-deployment/container/hunger-check"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_goat_hunger_check.yaml",
+      "resource_id": "Deployment/default/hunger-check-deployment/container/hunger-check"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_goat_hunger_check.yaml",
+      "resource_id": "Deployment/default/hunger-check-deployment/container/hunger-check"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/k8s_goat_hunger_check.yaml",
+      "resource_id": "Deployment/default/hunger-check-deployment/container/hunger-check"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_goat_hunger_check.yaml",
+      "resource_id": "Deployment/default/hunger-check-deployment"
+    },
+    {
+      "rule_id": "K8S-009",
+      "file_path": "vulnerable/k8s_goat_insecure_rbac.yaml",
+      "resource_id": "ClusterRole/goat-super-admin-role"
+    },
+    {
+      "rule_id": "K8S-009",
+      "file_path": "vulnerable/k8s_goat_insecure_rbac.yaml",
+      "resource_id": "Role/default/goat-secrets-dumper"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_goat_internal_proxy.yaml",
+      "resource_id": "Deployment/default/internal-proxy-deployment/container/internal-proxy"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_goat_internal_proxy.yaml",
+      "resource_id": "Deployment/default/internal-proxy-deployment/container/internal-proxy"
+    },
+    {
+      "rule_id": "K8S-004",
+      "file_path": "vulnerable/k8s_goat_internal_proxy.yaml",
+      "resource_id": "Deployment/default/internal-proxy-deployment"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_goat_internal_proxy.yaml",
+      "resource_id": "Deployment/default/internal-proxy-deployment/container/internal-proxy"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_goat_internal_proxy.yaml",
+      "resource_id": "Deployment/default/internal-proxy-deployment/container/internal-proxy"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/k8s_goat_internal_proxy.yaml",
+      "resource_id": "Deployment/default/internal-proxy-deployment/container/internal-proxy"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_goat_internal_proxy.yaml",
+      "resource_id": "Deployment/default/internal-proxy-deployment"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_goat_poor_registry.yaml",
+      "resource_id": "Deployment/default/poor-registry-deployment/container/poor-registry"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_goat_poor_registry.yaml",
+      "resource_id": "Deployment/default/poor-registry-deployment/container/poor-registry"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_goat_poor_registry.yaml",
+      "resource_id": "Deployment/default/poor-registry-deployment/container/poor-registry"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_goat_poor_registry.yaml",
+      "resource_id": "Deployment/default/poor-registry-deployment/container/poor-registry"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/k8s_goat_poor_registry.yaml",
+      "resource_id": "Deployment/default/poor-registry-deployment/container/poor-registry"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_goat_poor_registry.yaml",
+      "resource_id": "Deployment/default/poor-registry-deployment"
+    },
+    {
+      "rule_id": "K8S-011",
+      "file_path": "vulnerable/k8s_goat_poor_registry.yaml",
+      "resource_id": "Deployment/default/poor-registry-deployment/container/poor-registry"
+    },
+    {
+      "rule_id": "K8S-001",
+      "file_path": "vulnerable/k8s_goat_system_monitor.yaml",
+      "resource_id": "Deployment/default/system-monitor-deployment/container/system-monitor"
+    },
+    {
+      "rule_id": "K8S-002",
+      "file_path": "vulnerable/k8s_goat_system_monitor.yaml",
+      "resource_id": "Deployment/default/system-monitor-deployment/container/system-monitor"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_goat_system_monitor.yaml",
+      "resource_id": "Deployment/default/system-monitor-deployment/container/system-monitor"
+    },
+    {
+      "rule_id": "K8S-004",
+      "file_path": "vulnerable/k8s_goat_system_monitor.yaml",
+      "resource_id": "Deployment/default/system-monitor-deployment"
+    },
+    {
+      "rule_id": "K8S-005",
+      "file_path": "vulnerable/k8s_goat_system_monitor.yaml",
+      "resource_id": "Deployment/default/system-monitor-deployment"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_goat_system_monitor.yaml",
+      "resource_id": "Deployment/default/system-monitor-deployment/container/system-monitor"
+    },
+    {
+      "rule_id": "K8S-007",
+      "file_path": "vulnerable/k8s_goat_system_monitor.yaml",
+      "resource_id": "Deployment/default/system-monitor-deployment/container/system-monitor"
+    },
+    {
+      "rule_id": "K8S-008",
+      "file_path": "vulnerable/k8s_goat_system_monitor.yaml",
+      "resource_id": "Deployment/default/system-monitor-deployment/container/system-monitor"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_goat_system_monitor.yaml",
+      "resource_id": "Deployment/default/system-monitor-deployment"
+    },
+    {
+      "rule_id": "K8S-011",
+      "file_path": "vulnerable/k8s_goat_system_monitor.yaml",
+      "resource_id": "Deployment/default/system-monitor-deployment/container/system-monitor"
+    },
+    {
+      "rule_id": "K8S-001",
+      "file_path": "vulnerable/k8s_realworld_ci_runner.yaml",
+      "resource_id": "Deployment/ci-runners/ci-dind-runner/container/setup-runner"
+    },
+    {
+      "rule_id": "K8S-005",
+      "file_path": "vulnerable/k8s_realworld_ci_runner.yaml",
+      "resource_id": "Deployment/ci-runners/ci-dind-runner"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_realworld_ci_runner.yaml",
+      "resource_id": "Deployment/ci-runners/ci-dind-runner"
+    },
+    {
+      "rule_id": "K8S-011",
+      "file_path": "vulnerable/k8s_realworld_ci_runner.yaml",
+      "resource_id": "Deployment/ci-runners/ci-dind-runner/container/setup-runner"
+    },
+    {
+      "rule_id": "K8S-003",
+      "file_path": "vulnerable/k8s_realworld_ingress_controller.yaml",
+      "resource_id": "DaemonSet/ingress-legacy/legacy-ingress-nginx/container/controller"
+    },
+    {
+      "rule_id": "K8S-004",
+      "file_path": "vulnerable/k8s_realworld_ingress_controller.yaml",
+      "resource_id": "DaemonSet/ingress-legacy/legacy-ingress-nginx"
+    },
+    {
+      "rule_id": "K8S-006",
+      "file_path": "vulnerable/k8s_realworld_ingress_controller.yaml",
+      "resource_id": "DaemonSet/ingress-legacy/legacy-ingress-nginx/container/controller"
+    },
+    {
+      "rule_id": "K8S-010",
+      "file_path": "vulnerable/k8s_realworld_ingress_controller.yaml",
+      "resource_id": "DaemonSet/ingress-legacy/legacy-ingress-nginx"
+    },
+    {
+      "rule_id": "K8S-009",
+      "file_path": "vulnerable/k8s_realworld_rbac_audit.yaml",
+      "resource_id": "ClusterRole/monitoring-all-secrets"
+    },
+    {
+      "rule_id": "K8S-009",
+      "file_path": "vulnerable/k8s_realworld_rbac_audit.yaml",
+      "resource_id": "Role/staging/dev-pod-wildcard"
+    },
+    {
+      "rule_id": "TF-AWS-003",
+      "file_path": "vulnerable/modules/bastion_sg/main.tf",
+      "resource_id": "aws_security_group.bastion"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/terragoat_db_app.tf",
+      "resource_id": "aws_iam_role_policy.ec2policy"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/terragoat_db_app.tf",
+      "resource_id": "aws_db_instance.default"
+    },
+    {
+      "rule_id": "TF-AWS-007",
+      "file_path": "vulnerable/terragoat_db_app.tf",
+      "resource_id": "aws_db_instance.default"
+    },
+    {
+      "rule_id": "TF-AWS-008",
+      "file_path": "vulnerable/terragoat_db_app.tf",
+      "resource_id": "aws_instance.db_app"
+    },
+    {
+      "rule_id": "TF-AWS-014",
+      "file_path": "vulnerable/terragoat_db_app.tf",
+      "resource_id": "aws_db_instance.default"
+    },
+    {
+      "rule_id": "TF-AWS-025",
+      "file_path": "vulnerable/terragoat_db_app.tf",
+      "resource_id": "aws_db_instance.default"
+    },
+    {
+      "rule_id": "TF-AWS-003",
+      "file_path": "vulnerable/terragoat_ec2.tf",
+      "resource_id": "aws_security_group.web-node"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/terragoat_ec2.tf",
+      "resource_id": "aws_ebs_volume.web_host_storage"
+    },
+    {
+      "rule_id": "TF-AWS-008",
+      "file_path": "vulnerable/terragoat_ec2.tf",
+      "resource_id": "aws_instance.web_host"
+    },
+    {
+      "rule_id": "TF-AWS-009",
+      "file_path": "vulnerable/terragoat_ec2.tf",
+      "resource_id": "aws_instance.web_host"
+    },
+    {
+      "rule_id": "TF-AWS-024",
+      "file_path": "vulnerable/terragoat_ecr.tf",
+      "resource_id": "aws_ecr_repository.terragoat_repository"
+    },
+    {
+      "rule_id": "TF-AWS-026",
+      "file_path": "vulnerable/terragoat_ecr.tf",
+      "resource_id": "aws_ecr_repository.terragoat_repository"
+    },
+    {
+      "rule_id": "TF-AWS-011",
+      "file_path": "vulnerable/terragoat_eks.tf",
+      "resource_id": "aws_eks_cluster.terragoat_eks_cluster"
+    },
+    {
+      "rule_id": "TF-AWS-016",
+      "file_path": "vulnerable/terragoat_eks.tf",
+      "resource_id": "aws_vpc.terragoat_eks_vpc"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/terragoat_es.tf",
+      "resource_id": "aws_elasticsearch_domain.monitoring_framework"
+    },
+    {
+      "rule_id": "TF-AWS-021",
+      "file_path": "vulnerable/terragoat_es.tf",
+      "resource_id": "aws_elasticsearch_domain.monitoring_framework"
+    },
+    {
+      "rule_id": "TF-AWS-002",
+      "file_path": "vulnerable/terragoat_iam.tf",
+      "resource_id": "aws_iam_user_policy.terragoat_userpolicy"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/terragoat_kms.tf",
+      "resource_id": "aws_kms_key.logs_key"
+    },
+    {
+      "rule_id": "TF-AWS-009",
+      "file_path": "vulnerable/terragoat_lambda.tf",
+      "resource_id": "aws_lambda_function.analysis_lambda"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/terragoat_neptune.tf",
+      "resource_id": "aws_neptune_cluster.terragoat_neptune"
+    },
+    {
+      "rule_id": "TF-AWS-004",
+      "file_path": "vulnerable/terragoat_rds.tf",
+      "resource_id": "aws_rds_cluster.app1_rds_cluster"
+    },
+    {
+      "rule_id": "TF-AWS-007",
+      "file_path": "vulnerable/terragoat_rds.tf",
+      "resource_id": "aws_rds_cluster_instance.app1_rds_instance"
+    },
+    {
+      "rule_id": "TF-AWS-014",
+      "file_path": "vulnerable/terragoat_rds.tf",
+      "resource_id": "aws_rds_cluster.app1_rds_cluster"
+    },
+    {
+      "rule_id": "TF-AWS-025",
+      "file_path": "vulnerable/terragoat_rds.tf",
+      "resource_id": "aws_rds_cluster.app1_rds_cluster"
+    },
+    {
+      "rule_id": "TF-AWS-001",
+      "file_path": "vulnerable/terragoat_s3.tf",
+      "resource_id": "aws_s3_bucket.data"
+    },
+    {
+      "rule_id": "TF-AWS-001",
+      "file_path": "vulnerable/terragoat_s3.tf",
+      "resource_id": "aws_s3_bucket.data_science"
+    },
+    {
+      "rule_id": "TF-AWS-001",
+      "file_path": "vulnerable/terragoat_s3.tf",
+      "resource_id": "aws_s3_bucket.financials"
+    },
+    {
+      "rule_id": "TF-AWS-001",
+      "file_path": "vulnerable/terragoat_s3.tf",
+      "resource_id": "aws_s3_bucket.logs"
+    },
+    {
+      "rule_id": "TF-AWS-001",
+      "file_path": "vulnerable/terragoat_s3.tf",
+      "resource_id": "aws_s3_bucket.operations"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/terragoat_s3.tf",
+      "resource_id": "aws_s3_bucket.data"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/terragoat_s3.tf",
+      "resource_id": "aws_s3_bucket.data_science"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/terragoat_s3.tf",
+      "resource_id": "aws_s3_bucket.financials"
+    },
+    {
+      "rule_id": "TF-AWS-005",
+      "file_path": "vulnerable/terragoat_s3.tf",
+      "resource_id": "aws_s3_bucket.operations"
+    },
+    {
+      "rule_id": "TF-AWS-017",
+      "file_path": "vulnerable/terragoat_s3.tf",
+      "resource_id": "aws_s3_bucket.data"
+    },
+    {
+      "rule_id": "TF-AWS-017",
+      "file_path": "vulnerable/terragoat_s3.tf",
+      "resource_id": "aws_s3_bucket.financials"
+    },
+    {
+      "rule_id": "TF-AWS-017",
+      "file_path": "vulnerable/terragoat_s3.tf",
+      "resource_id": "aws_s3_bucket.logs"
+    },
+    {
+      "rule_id": "TF-AWS-017",
+      "file_path": "vulnerable/terragoat_s3.tf",
+      "resource_id": "aws_s3_bucket.operations"
+    }
   ]
 }

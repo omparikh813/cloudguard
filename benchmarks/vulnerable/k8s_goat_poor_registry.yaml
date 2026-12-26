@@ -1,0 +1,24 @@
+# Source: Kubernetes Goat (https://github.com/madhuakula/kubernetes-goat)
+# File: scenarios/poor-registry/deployment.yaml (License: MIT)
+# Attributed real-world vulnerable benchmark sample for CloudGuard.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poor-registry-deployment
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: poor-registry
+  template:
+    metadata:
+      labels:
+        app: poor-registry
+    spec:
+      containers:
+        - name: poor-registry
+          image: madhuakula/k8s-goat-poor-registry:latest
+          ports:
+            - containerPort: 5000

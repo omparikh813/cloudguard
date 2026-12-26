@@ -96,17 +96,20 @@ resource "aws_db_instance" "hardened_postgres" {
   storage_encrypted       = var.enable_encryption
   publicly_accessible     = false
   backup_retention_period = 7
+  deletion_protection     = true
   kms_key_id              = aws_kms_key.app_data_key.arn
 }
 
 resource "aws_rds_cluster" "hardened_aurora" {
-  cluster_identifier = "corp-hardened-aurora"
-  storage_encrypted  = true
-  kms_key_id         = aws_kms_key.app_data_key.arn
+  cluster_identifier  = "corp-hardened-aurora"
+  storage_encrypted   = true
+  deletion_protection = true
+  kms_key_id          = aws_kms_key.app_data_key.arn
 }
 
 resource "aws_redshift_cluster" "hardened_warehouse" {
   cluster_identifier  = "corp-hardened-redshift"
+  encrypted           = true
   publicly_accessible = false
 }
 

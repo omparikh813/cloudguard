@@ -1,0 +1,34 @@
+# Source: Kubernetes Goat (https://github.com/madhuakula/kubernetes-goat)
+# File: scenarios/build-code/deployment.yaml (License: MIT)
+# Attributed real-world vulnerable benchmark sample for CloudGuard.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: build-code-deployment
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: build-code
+  template:
+    metadata:
+      labels:
+        app: build-code
+    spec:
+      volumes:
+        - name: docker-sock
+          hostPath:
+            path: /var/run/docker.sock
+      containers:
+        - name: build-code
+          image: madhuakula/k8s-goat-build-code:latest
+          securityContext:
+            privileged: true
+            allowPrivilegeEscalation: true
+          ports:
+            - containerPort: 3000
+          volumeMounts:
+            - name: docker-sock
+              mountPath: /var/run/docker.sock

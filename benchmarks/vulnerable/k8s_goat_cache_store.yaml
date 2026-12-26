@@ -1,0 +1,24 @@
+# Source: Kubernetes Goat (https://github.com/madhuakula/kubernetes-goat)
+# File: scenarios/cache-store/deployment.yaml (License: MIT)
+# Attributed real-world vulnerable benchmark sample for CloudGuard.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cache-store-deployment
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cache-store
+  template:
+    metadata:
+      labels:
+        app: cache-store
+    spec:
+      containers:
+        - name: redis-cache
+          image: redis:latest
+          ports:
+            - containerPort: 6379

@@ -1,0 +1,25 @@
+# Source: Kubernetes Goat (https://github.com/madhuakula/kubernetes-goat)
+# File: scenarios/internal-proxy/deployment.yaml (License: MIT)
+# Attributed real-world vulnerable benchmark sample for CloudGuard.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: internal-proxy-deployment
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: internal-proxy
+  template:
+    metadata:
+      labels:
+        app: internal-proxy
+    spec:
+      hostNetwork: true
+      containers:
+        - name: internal-proxy
+          image: madhuakula/k8s-goat-internal-proxy:v1.0
+          ports:
+            - containerPort: 3000

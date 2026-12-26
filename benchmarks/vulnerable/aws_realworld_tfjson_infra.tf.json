@@ -1,0 +1,29 @@
+{
+  "resource": {
+    "aws_ebs_volume": {
+      "tfjson_unencrypted_vol": {
+        "availability_zone": "us-west-2a",
+        "size": 100,
+        "encrypted": false
+      }
+    },
+    "aws_launch_template": {
+      "tfjson_legacy_lt": {
+        "name": "tfjson-legacy-lt",
+        "image_id": "ami-0123456789abcdef0"
+      }
+    },
+    "aws_kms_key": {
+      "tfjson_unrotated_key": {
+        "description": "JSON-defined KMS key without rotation",
+        "enable_key_rotation": false
+      }
+    },
+    "aws_efs_file_system": {
+      "tfjson_unencrypted_efs": {
+        "creation_token": "tfjson-efs",
+        "encrypted": false
+      }
+    }
+  }
+}

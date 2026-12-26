@@ -1,0 +1,24 @@
+# Source: Kubernetes Official Examples (https://github.com/kubernetes/website)
+# File: content/en/examples/application/wordpress/mysql-deployment.yaml (License: Apache-2.0)
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wordpress-mysql
+  namespace: cms
+spec:
+  selector:
+    matchLabels:
+      app: wordpress
+      tier: mysql
+  template:
+    metadata:
+      labels:
+        app: wordpress
+        tier: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.0
+          ports:
+            - containerPort: 3306

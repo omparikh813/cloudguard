@@ -1,0 +1,29 @@
+{
+  "resource": {
+    "aws_ebs_volume": {
+      "prod_tfjson_vol": {
+        "availability_zone": "us-west-2a",
+        "size": 50,
+        "encrypted": true
+      }
+    },
+    "aws_kms_key": {
+      "prod_tfjson_key": {
+        "description": "Hardened JSON KMS key",
+        "enable_key_rotation": true
+      }
+    },
+    "aws_efs_file_system": {
+      "prod_tfjson_efs": {
+        "creation_token": "prod-tfjson-efs",
+        "encrypted": true
+      }
+    },
+    "aws_sns_topic": {
+      "prod_tfjson_topic": {
+        "name": "prod-tfjson-alerts",
+        "kms_master_key_id": "alias/aws/sns"
+      }
+    }
+  }
+}

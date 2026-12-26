@@ -1,0 +1,25 @@
+# Source: Kubernetes RBAC Best Practices (https://github.com/kubernetes/website)
+# Least-privilege Role with scoped resourceNames and read-only ClusterRole.
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: app-specific-secret-reader
+  namespace: boutique
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["checkout-tls-cert"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: node-metrics-reader
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list", "watch"]

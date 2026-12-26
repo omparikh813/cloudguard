@@ -1,0 +1,45 @@
+# Source: Kubernetes Pod Security Standards & NSA/CISA Hardening Guide
+# Hardened Batch Job and CronJob with scoped NetworkPolicy.
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: batch-secure-netpol
+  namespace: batch-secure
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: hardened-db-backup
+  namespace: batch-secure
+spec:
+  template:
+    metadata:
+      labels:
+        job: db-backup
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 2000
+      containers:
+        - name: backup
+          image: postgres:16.4-alpine
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi

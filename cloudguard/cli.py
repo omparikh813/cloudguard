@@ -154,13 +154,13 @@ def _build_parser() -> argparse.ArgumentParser:
     rules_parser.add_argument(
         "--reset",
         action="store_true",
-        help="Reset active rules back to the built-in 28 default rules.",
+        help="Reset active rules back to the built-in 37 default rules.",
     )
 
     # `cloudguard benchmark`
     bench_parser = subparsers.add_parser(
         "benchmark",
-        help="Run the labeled ground-truth benchmark harness against the 28 built-in default rules.",
+        help="Run the labeled ground-truth benchmark harness against the 37 built-in default rules.",
     )
     bench_parser.add_argument(
         "--format",

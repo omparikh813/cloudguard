@@ -1,0 +1,40 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.8.0",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_db_instance.planned_db",
+          "type": "aws_db_instance",
+          "name": "planned_db",
+          "values": {
+            "identifier": "planned-db",
+            "engine": "postgres",
+            "storage_encrypted": false,
+            "publicly_accessible": true,
+            "backup_retention_period": 0,
+            "deletion_protection": false
+          }
+        },
+        {
+          "address": "aws_lambda_function_url.planned_url",
+          "type": "aws_lambda_function_url",
+          "name": "planned_url",
+          "values": {
+            "function_name": "planned-fn",
+            "authorization_type": "NONE"
+          }
+        },
+        {
+          "address": "aws_sns_topic.planned_topic",
+          "type": "aws_sns_topic",
+          "name": "planned_topic",
+          "values": {
+            "name": "planned-alerts"
+          }
+        }
+      ]
+    }
+  }
+}

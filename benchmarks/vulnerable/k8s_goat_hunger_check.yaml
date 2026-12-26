@@ -1,0 +1,24 @@
+# Source: Kubernetes Goat (https://github.com/madhuakula/kubernetes-goat)
+# File: scenarios/hunger-check/deployment.yaml (License: MIT)
+# Attributed real-world vulnerable benchmark sample for CloudGuard.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hunger-check-deployment
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hunger-check
+  template:
+    metadata:
+      labels:
+        app: hunger-check
+    spec:
+      containers:
+        - name: hunger-check
+          image: madhuakula/k8s-goat-hunger-check:v1.0
+          ports:
+            - containerPort: 8080

@@ -1,0 +1,54 @@
+# Source: Kubernetes Pod Security Standards (https://github.com/kubernetes/website)
+# Restricted profile reference Pod + NetworkPolicy (License: Apache-2.0)
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restricted-pod-netpol
+  namespace: pss-restricted
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: secure-app
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: restricted-pod-example
+  namespace: pss-restricted
+  labels:
+    app.kubernetes.io/name: secure-app
+spec:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 3000
+    fsGroup: 2000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: app-container
+      image: nginxinc/nginx-unprivileged:1.27.2-alpine
+      securityContext:
+        allowPrivilegeEscalation: false
+        privileged: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 200m
+          memory: 128Mi
+      volumeMounts:
+        - name: tmp-dir
+          mountPath: /tmp
+  volumes:
+    - name: tmp-dir
+      emptyDir: {}

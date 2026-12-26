@@ -101,7 +101,7 @@ rules:
 
   - id: K8S-005
     title: Pod Mounts Sensitive Host Path
-    description: Pod mounts sensitive host paths via hostPath (/, /etc, docker.sock, /proc)
+    description: Pod mounts sensitive host paths or runtime sockets via hostPath (/, /etc, /proc, /sys, /root, container sockets)
     severity: HIGH
     baseline: CIS K8s
     provider: kubernetes
@@ -116,11 +116,12 @@ rules:
       - Job
       - CronJob
     remediation: >-
-      Remove sensitive hostPath mounts (/, /etc, /proc, docker.sock) and use
-      isolated volume types such as emptyDir, ConfigMap, Secret, or PersistentVolumeClaim.
+      Remove sensitive hostPath mounts (/, /etc, /proc, /sys, /root, container
+      runtime sockets) and use isolated volume types such as emptyDir,
+      ConfigMap, Secret, or PersistentVolumeClaim.
     when:
       path: path
-      matches_regex: '^(?:/|/etc(?:/.*)?|/proc(?:/.*)?|.*docker\.sock)$'
+      matches_regex: '^(?:/|/etc(?:/.*)?|/proc(?:/.*)?|/sys(?:/.*)?|/root(?:/.*)?|.*(?:docker|containerd|crio)\.sock)$'
 
   - id: K8S-006
     title: Container Does Not Drop ALL Linux Capabilities
